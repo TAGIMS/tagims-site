@@ -329,6 +329,19 @@
       if(session?.user?.id!==actor||epoch!==authEpoch)throw Error('Workspace changed.');
       return result;
     },
+    async syncBusiness(account,operation,payload){
+      const epoch=authEpoch;
+      function check(){
+        if(crewPortal||mode!=='cloud'||!account||session?.user?.id!==account||session.user.is_anonymous||authEpoch!==epoch)
+          throw Error('Sign in to this workspace first.');
+      }
+      check();
+      if(!['read','save'].includes(operation))throw Error('Unknown sync request.');
+      const args=operation==='read'?{account_id:id(account),known:payload}:{account_id:id(account),changes:payload};
+      const result=await request('/rest/v1/rpc/ops_sync_'+operation,{method:'POST',body:JSON.stringify(args)});
+      check();
+      return result;
+    },
     async loadLayouts(){
       const owner=session?.user?.id,epoch=authEpoch;
       if(mode!=='cloud'||!owner||session.user.is_anonymous)throw new Error('Sign in to save layouts.');

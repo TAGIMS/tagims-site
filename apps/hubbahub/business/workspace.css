@@ -540,7 +540,7 @@ body:has(#ops-account) .widget .ops-root .bc-project{
   & .jd-more :is(button,a){display:flex!important;justify-content:flex-start!important;text-decoration:none!important;align-items:center!important;padding:10px 12px!important;color:inherit!important;font:550 .92em/1.3 var(--hub-font)!important;border:0!important;background:none!important}
   & .jd-more :is(button,a):hover{background:var(--bc-hover)!important}
 }
-@container projectdesk (max-width:814px){
+@container projectdesk (max-width:670px){
   body:has(#ops-account) .widget .ops-root .jd-shell{
     grid-template-columns:minmax(0,1fr);
     & .jd-directory{border:0}
@@ -1279,7 +1279,7 @@ body:has(#ops-account) .widget .ops-root{
     & .bc-divider{display:grid}
   }
 }
-@container projectdesk (min-width:815px){
+@container projectdesk (min-width:671px){
   body:has(#ops-account) .widget .ops-root .jd-shell{
     grid-template-columns:clamp(246px,var(--directory-width,clamp(304px,30%,425px)),min(49%,620px)) minmax(0,1fr);
     & .bc-divider{display:grid}
@@ -2030,10 +2030,10 @@ body:has(#ops-account) .widget .ops-root{
     &.bc-collapsed>:is(.bc-divider,.bc-directory){display:none!important}
   }
 }
-@container (min-width:815px){
+@container (min-width:671px){
   body:has(#ops-account) .widget .ops-root.ops-business-center:has(.jd-shell)>.ops-main-menu .bc-sidebar-button{display:inline-flex!important}
 }
-@container projectdesk (min-width:815px){
+@container projectdesk (min-width:671px){
   body:has(#ops-account) .widget .ops-root .jd-shell{
     grid-template-columns:var(--side-size) minmax(0,1fr);
     &.bc-collapsed{grid-template-columns:minmax(0,1fr)}
@@ -5942,7 +5942,7 @@ body.focus-mode #hubWorkspace{
   position:fixed!important;inset:0!important;width:100%!important;height:100dvh!important;
   overflow:hidden!important
 }
-body.focus-mode :is(.hub-page-switcher,.hub-page-bottom-cue,.hub-page-swipe-shield,.hub-settings-edge,.hub-settings-handle),
+body.focus-mode :is(.topbar,.hub-page-switcher,.hub-page-bottom-cue,.hub-page-swipe-shield,.hub-settings-edge,.hub-settings-handle),
 body.focus-mode .widget:not(.focused){
   visibility:hidden!important;pointer-events:none!important
 }

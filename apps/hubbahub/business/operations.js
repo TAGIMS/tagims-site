@@ -1071,14 +1071,19 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     const hue=[24,38,20,44,31][Array.from(c.name).reduce((n,s)=>n+s.charCodeAt(0),0)%5];
     return `<span class="bc-avatar" aria-hidden="true" style="--mix:${hue}%">${esc(initials.toUpperCase())}</span>`;
   }
-// Both directories share the same preference, with local limits for each widget.
+  // All four tabs use one sidebar choice, with local width limits for each widget.
   const directoryKey=()=> 'tagims:business-sidebar:v2:'+HubDocuments.owner();
   function directoryPrefs(){
     try{
       const stored=JSON.parse(localStorage.getItem(directoryKey())||'null');
-      if(stored)return stored;
       const old='tagims:business-sidebar:v1:'+HubDocuments.owner()+':';
-      return {width:Number(localStorage.getItem(old+'Clients')||localStorage.getItem(old+'Projects'))||null};
+      const pref=stored||{width:Number(localStorage.getItem(old+'Clients')||localStorage.getItem(old+'Projects'))||null};
+      // Older Operations layouts saved visibility separately. A shared choice wins.
+      if(typeof pref.hidden!=='boolean'){
+        const layout=JSON.parse(localStorage.getItem('tagims:ops-layout:v1:'+HubDocuments.owner())||'null');
+        if(typeof layout?.sidebar==='boolean')pref.hidden=!layout.sidebar;
+      }
+      return pref;
     }catch{return {};}
   }
   function syncDirectories(){
@@ -1129,7 +1134,10 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
         button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed',String(!hide));
       }
     };
-    if(button)button.onclick=()=>save({hidden:!collapsed()});
+    if(button){
+      shell._setDirectoryOpen=open=>save({hidden:!open});
+      button.onclick=()=>shell._setDirectoryOpen(collapsed());
+    }
     shell._applyDirectory();
     const paint=()=>{
       frame=null;
@@ -2081,5 +2089,5 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     desk.syncForecasts();
   });
   const widgetPriority=widgetGroups.flatMap(([,types])=>types);
-  window.OpsWidgets={projectTotals:ledger.totals,groups:widgetGroups,labels:{...Object.fromEntries(widgetPriority.filter(t=>!['opsProjects','opsProjectWorkspace'].includes(t)).map(t=>[t,labels[t]])),opsPipeline:labels.opsPipeline,opsCalendar:labels.opsCalendar},renderers,standaloneProjectPortal,openBusinessSection,showSection:(el,type)=>{el._step=Math.max(0,flows.opsCRM.indexOf(['opsCalendar','opsPipeline'].includes(type)?'opsProjectWorkspace':type));render(el);},account,openProject:(id,tool='overview')=>actions.portalTool(tool+':'+id),start(){S.on(()=>{loadFailed=false;loadingRecords=false;refresh();});restoreRecords(false);}};
+  window.OpsWidgets={refresh,projectTotals:ledger.totals,groups:widgetGroups,labels:{...Object.fromEntries(widgetPriority.filter(t=>!['opsProjects','opsProjectWorkspace'].includes(t)).map(t=>[t,labels[t]])),opsPipeline:labels.opsPipeline,opsCalendar:labels.opsCalendar},renderers,standaloneProjectPortal,openBusinessSection,showSection:(el,type)=>{el._step=Math.max(0,flows.opsCRM.indexOf(['opsCalendar','opsPipeline'].includes(type)?'opsProjectWorkspace':type));render(el);},account,openProject:(id,tool='overview')=>actions.portalTool(tool+':'+id),start(){S.on(()=>{if(!loadingRecords){loadFailed=false;refresh();}});restoreRecords(false);}};
 })();
