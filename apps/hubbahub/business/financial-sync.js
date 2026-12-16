@@ -2,7 +2,7 @@
 (() => {
   const host=document.createElement('details');host.className='style-subsection-accordion';
   host.innerHTML='<summary>Financial sync</summary><div class="appearance-actions"><button type="button" data-finance-connect>Save finances to my login</button><button type="button" data-finance-load>Load saved finances</button></div><p role="status" data-finance-status></p>';
-  document.getElementById('colorLab').parentElement.append(host);
+  document.querySelector('.layout-section>.accordion-content').append(host);
   const say=s=>host.querySelector('[data-finance-status]').textContent=s;
   let owner=null,revision=null,enabled=false,loading=false,busy=false,dirty=false,timer,epoch=0;
   const copy=()=>JSON.parse(JSON.stringify(FD.data));

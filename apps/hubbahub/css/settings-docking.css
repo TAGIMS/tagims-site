@@ -1,0 +1,17 @@
+/* The Settings panel only docks to vertical edges. */
+#panel .panel-header{cursor:grab;touch-action:none;user-select:none}
+#panel .panel-header button{cursor:pointer;touch-action:manipulation}
+#panel .panel-title:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+body[data-settings-dock=right] #panel{left:auto;right:0;border-right:0;border-left:1px solid color-mix(in srgb,var(--accent) 65%,transparent);transform:translateX(102%);box-shadow:inset -1px 0 0 #ffffff22,-8px 0 22px #0004}
+body[data-settings-dock=right] #panel.open{transform:translateX(0)}
+body[data-settings-dock=right] #menuEdgeHover{left:auto;right:0}
+body[data-settings-dock=right] #menuEdgeTrigger{left:auto;right:0}
+body[data-settings-dock=right] #openMenu{position:fixed;left:auto;right:24px;top:24px}
+body #menuEdgeTrigger{touch-action:none;cursor:grab}
+body.settings-dragging #panel{transition:none;transform:none;cursor:grabbing}
+body.settings-dragging #panel .panel-header{cursor:grabbing}
+body.settings-dragging #menuEdgeHover{pointer-events:none}
+body.settings-dragging #panel[data-drop-side=left]{border-left:3px solid var(--accent)}
+body.settings-dragging #panel[data-drop-side=right]{border-right:3px solid var(--accent)}
+
+body.menu-open[data-settings-dock=right] #openMenu{right:auto;left:calc(100vw - min(360px,88vw) + 20px);top:24px}

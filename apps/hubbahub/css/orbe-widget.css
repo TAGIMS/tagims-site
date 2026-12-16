@@ -1,0 +1,26 @@
+/* Only ORB-E owns the complete content surface below its native window header. */
+.widget[data-content-type="tagim"] .widget-content{inset:0!important;padding:0!important;gap:0!important;border-radius:0;overflow:hidden!important;display:flex;min-width:0;min-height:0;align-items:stretch}
+/* Reserve the header lane even when its controls appear only on hover. */
+.widget[data-content-type="tagim"] .widget-content{top:var(--orbe-header-height,48px)!important}
+.widget[data-content-type="tagim"] .orbe-app{position:relative;display:flex;flex-direction:column;flex:1 1 0;width:100%;height:100%;min-width:0;min-height:0;padding:0;margin:0;overflow:hidden;background:transparent}
+.widget[data-content-type="tagim"] .orbe-app>iframe{display:block;flex:1 1 0;width:100%;height:100%;min-width:0;min-height:0;border:0;margin:0;padding:0;background:transparent;color-scheme:normal}
+.orbe-app>.orbe-load-error{position:absolute;inset:0;display:grid;place-content:center;padding:20px;background:#0c0c15;color:#fff;font:16px/1.5 system-ui;text-align:center}
+.orbe-app>.orbe-load-error[hidden]{display:none}
+.widget[data-content-type="tagim"] .orbe-follow-controls{display:grid;grid-template-columns:minmax(0,1fr) 52px;flex:0 0 32px;box-sizing:border-box;height:32px;align-items:center;gap:4px;padding:4px;background:#101015;color:#eee;font:12px/16px system-ui}
+.orbe-follow-controls [role=group]{display:flex;gap:3px}
+.orbe-follow-controls button,.orbe-follow-controls select{font:inherit;color:inherit;background:#202029;border:1px solid #454550;border-radius:6px;padding:3px;cursor:pointer}
+.widget[data-content-type="tagim"] .orbe-follow-controls :is(button,select){box-sizing:border-box;height:24px;min-height:24px;max-height:24px;min-width:0;padding:2px;font:12px/16px system-ui}
+.orbe-follow-controls [role=group]{min-width:0}.orbe-follow-controls button{flex:1}.orbe-follow-controls select{width:52px}
+.orbe-follow-controls button[aria-pressed=true]{background:#17444b;border-color:#59d5df;color:white}
+.orbe-follow-controls label{display:flex;align-items:center;gap:4px}
+.orbe-follow-controls select:disabled{opacity:.5}
+canvas.orbe-follow-orb{position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none;user-select:none;will-change:transform;width:176px;height:176px}
+canvas.orbe-follow-orb[hidden]{display:none}
+.orbe-follow-hold{position:fixed;left:0;top:0;z-index:2147483001;padding:0;margin:0;border:0;border-radius:50%;background:transparent;cursor:grab;touch-action:none;will-change:transform}
+.orbe-follow-hold:active{cursor:grabbing}
+.orbe-follow-hold:focus-visible{outline:2px solid #59d5df;outline-offset:3px}
+.orbe-follow-hold[hidden]{display:none}
+/* A stable dark stage keeps the transparent idle glow legible on bright themes. */
+.widget[data-content-type="tagim"] .orbe-app{
+  background:radial-gradient(ellipse at 50% 46%,rgba(8,7,20,.98) 0%,rgba(12,9,25,.94) 38%,rgba(15,12,28,.80) 68%,rgba(17,13,29,.58) 100%);
+}

@@ -1,0 +1,2 @@
+// Public configuration. No service keys. Enable live delivery only after release verification.
+(()=>{const local=['localhost','127.0.0.1'].includes(location.hostname),enabled=false,preview=local&&!enabled;window.EstimateApprovalConfig=Object.freeze({enabled,preview,api:preview?'http://127.0.0.1:8787/approval-api':'https://pqaucwuuegebngkrybbx.supabase.co/functions/v1/estimate-approval',page:preview?new URL('estimate-approval/',location.href).href:'https://tagims.com/apps/hubbahub/estimate-approval/'});})();

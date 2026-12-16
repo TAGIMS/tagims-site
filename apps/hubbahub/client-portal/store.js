@@ -7,7 +7,7 @@
   const today=()=>new Date().toISOString().slice(0,10);
   const plusDays=days=>{const d=new Date(`${today()}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);};
   function sample(){
-    const owner='demo-owner',clientA='client-alex',clientB='client-rivera',projectA='project-kitchen',projectB='project-deck',projectOther='project-bath';
+    const owner='demo-owner',clientA='client-demo-a',clientB='client-rivera',projectA='project-kitchen',projectB='project-deck',projectOther='project-bath';
     const estimate=D.snapshotDocument({id:'doc-estimate-v1',document_group_id:'estimate-kitchen',kind:'estimate',project_id:projectA,version:1,title:'Kitchen renovation estimate',total_cents:2485000,status:'client_ready',content:{scope:['Cabinet preparation','Backsplash installation','Finish carpentry'],terms:'Draft development fixture — no real client communication.'}});
     return {version:2,owner_id:owner,clients:[{id:clientA,owner_id:owner,name:'Demo Client',email:'client@example.test'},{id:clientB,owner_id:owner,name:'Isolation Test Client',email:'other@example.test'}],projects:[
       {id:projectA,owner_id:owner,client_id:clientA,name:'Kitchen Renovation',address:'Development fixture',status:'estimating',archived_at:null},
@@ -21,7 +21,7 @@
       {id:'photo-before-1',project_id:projectA,name:'Before photo',stage:'before',client_visible:true,showroom_eligible:true,url:''},
       {id:'photo-private-1',project_id:projectOther,name:'Private client photo',stage:'progress',client_visible:true,showroom_eligible:false,url:''}
     ],showroom_items:[],contacts:[
-      {id:'contact-client-alex',project_id:projectA,name:'Demo Client',role:'Client',email:'client@example.test',phone:'(850) 555-0100',client_visible:true,can_approve:true,access_active:true},
+      {id:'contact-client-demo-a',project_id:projectA,name:'Demo Client',role:'Client',email:'client@example.test',phone:'(850) 555-0100',client_visible:true,can_approve:true,access_active:true},
       {id:'contact-pm',project_id:projectA,name:'Project Manager',role:'Primary contact',email:'projects@example.test',phone:'(850) 555-0110',client_visible:true,can_approve:false,access_active:false}
     ],timeline:[
       {id:'timeline-walkthrough',project_id:projectA,title:'Project walkthrough',date:today(),status:'complete',client_visible:true,detail:'Initial walkthrough and scope review.'},

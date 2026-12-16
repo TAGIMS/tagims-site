@@ -6,8 +6,8 @@
 .fd-equation{display:grid;grid-template-columns:repeat(4,minmax(145px,1fr));gap:10px;overflow:auto}.fd-metric,.fd-outgoing>div,.fd-total,.fd-bottom>span,.fd-summary{border:1px solid color-mix(in srgb,var(--widget-border,#fff) 18%,transparent);border-radius:9px;background:color-mix(in srgb,var(--widget-bg,#17233b) 58%,transparent);box-shadow:inset 0 1px 0 rgb(255 255 255 / 4%)}.fd-metric{min-height:116px;padding:16px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center}.fd-metric strong,.fd-total strong{font-size:26px;color:var(--accent,#75ff00)}.fd-metric small:last-child{color:color-mix(in srgb,var(--font-color,#f7f8fa) 68%,transparent)}.fd-outgoing{display:grid;grid-template-columns:repeat(8,minmax(110px,1fr));gap:8px;overflow:auto;margin-top:13px;padding-bottom:2px}.fd-outgoing>div{min-height:116px;padding:10px 8px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:8px;text-align:center;border-top:2px solid color-mix(in srgb,var(--accent,#75ff00) 70%,transparent)}.fd-bottom,.fd-section footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:13px}.fd-bottom>span{padding:10px 12px;display:flex;gap:12px;align-items:center;font-size:12px}
 .fd-balances{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:12px;overflow:auto}.fd-balances label{display:grid;gap:8px;color:color-mix(in srgb,var(--font-color,#f7f8fa) 78%,transparent);font-size:11px;font-weight:750;text-transform:uppercase}.fd-root input:not([type=checkbox]):not([type=file]):not([type=range]){width:100%;min-width:0;min-height:38px;padding:8px 9px;border:1px solid color-mix(in srgb,var(--widget-border,#fff) 24%,transparent);border-bottom-color:color-mix(in srgb,var(--accent,#75ff00) 62%,transparent);border-radius:6px;background:color-mix(in srgb,var(--widget-bg,#17233b) 73%,transparent);color:var(--font-color,#f7f8fa);outline:none}.fd-root input[type=number]{text-align:right;font-variant-numeric:tabular-nums}.fd-balances input{min-height:52px!important;font-size:22px!important}.fd-check{display:flex;align-items:center;justify-content:center;min-width:34px;min-height:34px;cursor:pointer}.fd-check input{width:18px;height:18px;accent-color:var(--accent,#75ff00);cursor:pointer}
 .fd-table-scroll{overflow:auto;max-width:100%}.fd-root table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed}.fd-root th{padding:10px 8px;background:color-mix(in srgb,var(--widget-header,#11131f) 88%,var(--widget-bg,#17233b));color:color-mix(in srgb,var(--font-color,#f7f8fa) 90%,transparent);text-align:left}.fd-root th:first-child{border-radius:7px 0 0 0}.fd-root th:last-child{border-radius:0 7px 0 0}.fd-root td{padding:4px;border-right:1px solid color-mix(in srgb,var(--widget-border,#fff) 12%,transparent);border-bottom:1px solid color-mix(in srgb,var(--widget-border,#fff) 12%,transparent);background:color-mix(in srgb,var(--widget-bg,#17233b) 48%,transparent)}.fd-root tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--widget-bg,#17233b) 62%,transparent)}.fd-root td input:not([type=checkbox]){padding:7px 5px;border-color:transparent;border-bottom-color:transparent;border-radius:4px;background:transparent}.fd-root td input:hover{background:color-mix(in srgb,var(--accent,#75ff00) 8%,transparent)}.fd-pipeline{min-width:1160px}.fd-payroll{min-width:780px}.fd-bill-table{min-width:1190px}.fd-pipeline th:first-child{width:82px}.fd-pipeline th:nth-child(6),.fd-pipeline th:last-child,.fd-bill-table th:last-child{width:48px}.fd-root .fd-grab{padding:4px;background:transparent;border-color:transparent;opacity:.56}.fd-root .fd-grab:hover{opacity:1}.fd-grab-bar{display:block;width:12px;height:5px;border-top:1px solid currentColor;border-bottom:1px solid currentColor}
-.fd-dates{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:13px 0;color:color-mix(in srgb,var(--font-color,#f7f8fa) 78%,transparent);font-size:12px}.fd-dates label{display:flex;align-items:center;gap:8px}.fd-hint{margin:11px 0;color:color-mix(in srgb,var(--font-color,#f7f8fa) 64%,transparent);font-size:11px;line-height:1.5}.fd-expenses{display:grid;grid-template-columns:repeat(3,minmax(240px,1fr));gap:14px;overflow:auto}.fd-small-table table{min-width:270px}.fd-bill-pair{display:grid;gap:18px}.fd-offset{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:14px;align-items:start;margin-top:16px}.fd-summary{max-width:450px;margin:13px 0 0 auto;padding:10px}.fd-summary>label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;border-bottom:1px solid color-mix(in srgb,var(--widget-border,#fff) 12%,transparent)}.fd-root .fd-bridge td{background:color-mix(in srgb,var(--accent,#75ff00) 13%,var(--widget-bg,#17233b));box-shadow:inset 3px 0 0 color-mix(in srgb,var(--accent,#75ff00) 70%,transparent)}.fd-drop-target td{box-shadow:inset 0 -3px var(--accent,#75ff00)}
-@media(min-width:2200px){.fd-bill-pair{grid-template-columns:1fr 1fr}}@media(max-width:850px){.fd-scroll{padding:10px}.fd-nav{top:-10px;margin:-10px -10px 12px}.fd-section{padding:12px;border-radius:10px}.fd-equation{grid-template-columns:repeat(2,minmax(140px,1fr))}.fd-offset{grid-template-columns:1fr}.fd-metric strong{font-size:23px}}
+.fd-dates{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:13px 0;color:color-mix(in srgb,var(--font-color,#f7f8fa) 78%,transparent);font-size:12px}.fd-dates label{display:flex;align-items:center;gap:8px}.fd-hint{margin:11px 0;color:color-mix(in srgb,var(--font-color,#f7f8fa) 64%,transparent);font-size:11px;line-height:1.5}.fd-expenses{display:grid;grid-template-columns:repeat(3,minmax(240px,1fr));gap:14px;overflow:auto}.fd-small-table table{min-width:270px}.fd-bill-pair{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}.fd-offset{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:14px;align-items:start;margin-top:16px}.fd-summary{max-width:450px;margin:13px 0 0 auto;padding:10px}.fd-summary>label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;border-bottom:1px solid color-mix(in srgb,var(--widget-border,#fff) 12%,transparent)}.fd-root .fd-bridge td{background:color-mix(in srgb,var(--accent,#75ff00) 13%,var(--widget-bg,#17233b));box-shadow:inset 3px 0 0 color-mix(in srgb,var(--accent,#75ff00) 70%,transparent)}.fd-drop-target td{box-shadow:inset 0 -3px var(--accent,#75ff00)}
+@media(max-width:850px){.fd-scroll{padding:10px}.fd-nav{top:-10px;margin:-10px -10px 12px}.fd-section{padding:12px;border-radius:10px}.fd-equation{grid-template-columns:repeat(2,minmax(140px,1fr))}.fd-offset{grid-template-columns:1fr}.fd-metric strong{font-size:23px}}
 /* Shared Business Center surface hierarchy: the widget's own gradient stays visible,
    while dashboard levels use only restrained translucent layers. */
 .fd-scroll{background:transparent}
@@ -28,3 +28,253 @@
 .fd-root td input:not([type=checkbox]){background:var(--fd-c-input,color-mix(in srgb,currentColor 5%,transparent))}.fd-root td input:hover{background:color-mix(in srgb,var(--accent,#50d7c8) 8%,var(--fd-c-input,transparent))}
 .fd-root .fd-bridge td{background:color-mix(in srgb,var(--fd-c-highlight,var(--accent,#50d7c8)) 10%,transparent);box-shadow:inset 3px 0 var(--fd-c-highlight,var(--accent,#50d7c8))}
 .fd-drop-target td{box-shadow:inset 0 -3px var(--fd-c-drop,var(--accent,#50d7c8))}
+
+/* Snapshot is one aligned calculation, with optional deductions in place. */
+/* Overview: one equation, with detail available on demand. */
+.fd-overview-simple{--overview-columns:minmax(0,1fr) 24px minmax(0,1fr) 24px minmax(0,1fr) 24px minmax(0,1.2fr);max-width:1360px;margin:0 auto;padding:8px 8px 4px}
+.fd-money-equation{display:grid;grid-template-columns:var(--overview-columns);align-items:stretch;gap:12px;padding:10px 0 18px}
+.fd-money-term{display:flex;flex-direction:column;gap:10px;min-width:0;padding:20px 16px;justify-content:center;border:1px solid color-mix(in srgb,var(--font-color) 8%,transparent);border-radius:12px;background:color-mix(in srgb,var(--menu,#101421) 28%,transparent)}
+.fd-money-term>span{font-size:14px;font-weight:600;opacity:.8}
+.fd-root .fd-money-term>strong{font-size:clamp(22px,2.7cqi,38px);font-weight:700;letter-spacing:-.04em;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fd-money-term>small{font-size:11px;font-weight:400;text-transform:none;letter-spacing:.01em;opacity:.6}
+.fd-money-operator{font-size:22px;opacity:.4;text-align:center;align-self:center}
+.fd-money-answer{padding:20px 18px;border-color:color-mix(in srgb,var(--font-color) 24%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 14%,transparent),color-mix(in srgb,var(--menu,#101421) 55%,transparent));box-shadow:inset 0 2px color-mix(in srgb,var(--font-color) 18%,transparent)}
+.fd-overview-detail-section{margin-top:4px}
+.fd-overview-detail-section>summary{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;cursor:pointer;list-style:none;font-size:14px;font-weight:650;border:1px solid color-mix(in srgb,var(--font-color) 10%,transparent);border-radius:10px;background:color-mix(in srgb,var(--menu-2,var(--menu)) 35%,transparent);box-shadow:none;transition:filter .18s}
+.fd-overview-detail-section>summary::-webkit-details-marker{display:none}
+.fd-overview-detail-section>summary>span:first-child{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px}.fd-overview-detail-section>summary small{display:block;font-size:12px;font-weight:400;opacity:.6;margin:0;text-transform:none}
+.fd-detail-toggle::before{content:'+';font-size:22px;font-weight:400;opacity:.7}
+.fd-overview-detail-section[open] .fd-detail-toggle::before{content:'−'}
+.fd-overview-detail-section>summary:hover{filter:brightness(1.08)}
+.fd-overview-detail-section[open]>.fd-overview-details{margin-top:12px}
+.fd-overview-details{display:grid;grid-template-columns:var(--overview-columns);gap:12px;padding:22px 0;border-radius:16px;background:linear-gradient(135deg,color-mix(in srgb,var(--menu-2,var(--menu)) 20%,transparent),color-mix(in srgb,var(--accent-2) 7%,transparent));align-items:start}
+.fd-overview-disclosure{min-width:0;padding:0 4px}.fd-overview-disclosure:nth-child(1){grid-column:1}.fd-overview-disclosure:nth-child(2){grid-column:3}.fd-overview-disclosure:nth-child(3){grid-column:5 / -1}
+.fd-detail-heading{font-size:14px;font-weight:650;padding:0 0 12px;border-bottom:2px solid color-mix(in srgb,var(--accent) 45%,transparent)}
+.fd-detail-heading>span{display:block;font-size:11px;font-weight:400;opacity:.6;margin-top:6px}
+.fd-overview-detail-body{padding:10px 0 16px}
+.fd-account-edit,.fd-cost-option{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,110px);gap:10px;align-items:center;min-height:42px;font-size:12px}
+.fd-cost-option{grid-template-columns:minmax(0,1fr) minmax(70px,100px) 24px;gap:7px}
+.fd-cost-option>span:nth-child(3){text-align:right}.fd-cost-option[data-excluded=true]>span:not(.fd-calc-sign){opacity:.45}
+body .widget .fd-root .fd-overview-detail-body input[data-fd-money]{width:100%;min-width:0;text-align:right;font-size:13px;padding:6px!important;background:transparent!important;border:0!important;border-bottom:1px solid color-mix(in srgb,var(--font-color) 18%,transparent)!important;border-radius:0!important;box-shadow:none!important}
+.fd-overview-detail-body h3{font-size:12px;margin:10px 0;text-transform:none;font-weight:600}
+.fd-overview-card-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,110px);gap:10px;align-items:center;padding:9px 0;font-size:12px;line-height:1.4}
+.fd-overview-card-row>:first-child{overflow-wrap:anywhere}.fd-overview-card-row>:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.fd-overview-card-head{display:none}.fd-overview-card-total{border-top:1px solid color-mix(in srgb,var(--font-color) 15%,transparent);margin-top:8px;font-weight:650}
+.fd-cost-breakdown{margin-top:16px}.fd-cost-breakdown>summary{font-size:12px;cursor:pointer;opacity:.75}.fd-cost-breakdown>[data-fd-overview]{margin-top:20px}
+@container(max-width:850px){.fd-money-equation{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding-top:0}.fd-money-term{display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:16px}.fd-money-term>small{grid-column:1/-1}.fd-money-operator{text-align:left;line-height:1;font-size:20px}.fd-overview-details{grid-template-columns:1fr;gap:0;padding:22px 16px}.fd-overview-disclosure:nth-child(n){grid-column:1;padding:0}.fd-overview-disclosure+.fd-overview-disclosure{margin-top:16px}}
+@container(max-width:480px){.fd-money-equation{display:flex;flex-direction:column;align-items:stretch;gap:0;padding-top:0}.fd-money-equation>.fd-money-operator:nth-child(4){display:block}.fd-money-term{display:grid;grid-template-columns:1fr auto;gap:6px 10px}.fd-money-term>small{grid-column:1/-1}.fd-money-operator{text-align:left;line-height:1;font-size:20px}.fd-overview-simple{padding:8px 0}.fd-root .fd-money-term>strong{font-size:24px}}
+
+
+.fd-root .fd-header-menu{position:relative;display:flex;align-items:center;justify-content:center;gap:5px;min-height:26px;cursor:pointer}
+.fd-root .fd-header-menu[data-active=true]{color:var(--accent,inherit)}
+body .widget .fd-root .fd-bill-table th .fd-header-menu select,.fd-root .fd-header-menu select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0!important;min-height:0}
+.fd-root .fd-header-menu:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+body .fd-root #fd-bills>.fd-section-body{padding:0}
+body .fd-root #fd-bills .fd-bill-workspace>.fd-table-scroll{border:0;border-radius:0;margin:0}
+.fd-bill-workspace{position:relative;outline:none}
+.fd-table-tools{position:sticky;bottom:12px;height:0;z-index:25;display:none;pointer-events:none}
+.fd-bill-workspace[data-selected=true]>.fd-table-tools,.fd-bill-workspace[data-empty=true]>.fd-table-tools{display:block}
+.fd-table-tools-bar{position:absolute;bottom:0;right:10px;display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:9px;background:var(--menu-2,var(--widget-header));color:var(--menu-2-text,var(--font-color));box-shadow:0 4px 18px #0005;pointer-events:auto}
+body .fd-root .fd-table-tools .fd-column-options>div{top:auto;bottom:calc(100% + 8px);right:0;max-height:min(55vh,430px);overflow:auto;min-width:210px;display:grid;gap:9px;padding:12px;background:var(--menu-2);color:var(--menu-2-text)}
+.fd-table-tools .fd-column-options label{display:flex;gap:9px;align-items:center;white-space:nowrap}
+.fd-column-batch{display:flex;gap:8px;justify-content:space-between}
+.fd-no-columns{min-height:120px;padding:24px 16px 60px;text-align:center}
+body .fd-root #fd-bills>.fd-section-body>footer,body .fd-root #fd-bills>.fd-section-body>.fd-offset,body .fd-root #fd-bills>.fd-section-body>.fd-back{padding:12px}
+.fd-bill-footer{display:grid;grid-template-columns:minmax(250px,1fr) minmax(270px,420px);gap:20px;padding:14px 12px;align-items:start}
+.fd-bill-footer-left{display:grid;gap:12px;min-width:0}
+.fd-bill-add{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.fd-bill-add>label{display:flex;align-items:center;gap:6px;font-size:12px}
+body .fd-root .fd-bill-footer>.fd-summary{margin:0;max-width:none;width:100%;padding:0}
+.fd-root .fd-summary>label[hidden]{display:none}
+.fd-root .fd-summary .fd-totals-toggle{display:grid;grid-template-columns:1fr auto minmax(100px,1fr);align-items:center;gap:10px;width:100%;min-height:58px;padding:13px 12px;border:0;border-top:1px solid var(--form-line);border-radius:0;margin:0;background:transparent;box-shadow:none;color:inherit;font:inherit;font-weight:700;text-align:left;cursor:pointer}.fd-root .fd-totals-toggle strong{font-size:22px;text-align:center}.fd-root .fd-summary .fd-totals-toggle:hover{background:color-mix(in srgb,currentColor 6%,transparent)}
+.fd-total-options>summary{cursor:pointer;padding:10px;font-size:12px;opacity:.85}
+.fd-total-options>label{display:flex;align-items:center;justify-content:space-between;padding:7px 12px;font-size:12px}
+@container(max-width:650px){.fd-bill-footer{grid-template-columns:minmax(0,1fr);gap:12px}.fd-bill-footer-left .fd-small-table table{min-width:0}}
+body .fd-root .fd-table-tools .fd-column-options>div{max-height:var(--column-menu-height,min(55vh,430px))}
+body .fd-root .fd-table-tools .fd-column-options[data-drop=down]>div{top:calc(100% + 8px);bottom:auto}
+.fd-root .fd-bill-table .fd-cell-number{text-align:center;font-variant-numeric:tabular-nums;opacity:.75}
+body .widget .fd-root .fd-bill-table tr[style*="--bill-category-color"]>td:is(.fd-cell-category,.fd-cell-day,.fd-cell-amount,.fd-cell-now){color:var(--bill-category-color)!important}
+body .widget .fd-root .fd-bill-table tr[style*="--bill-category-color"]>td:is(.fd-cell-category,.fd-cell-day,.fd-cell-amount,.fd-cell-now) input{background:transparent!important;color:var(--bill-category-color)!important;-webkit-text-fill-color:var(--bill-category-color)!important}
+.fd-category-editor .fd-category-list>label{display:flex;align-items:center;gap:8px}
+.fd-category-editor .fd-category-list input[type=color]{width:38px;min-width:38px;height:32px;padding:2px;flex:none}
+.fd-category-editor .fd-category-list input[type=color][data-enabled=false]{opacity:.4}
+.fd-category-editor .fd-category-list input[data-original]{min-width:80px;flex:1}
+.fd-root .fd-column-options{position:relative;font-size:16px}
+.fd-root .fd-column-options>summary{list-style:none;cursor:pointer;padding:8px 12px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:6px}
+.fd-root .fd-column-options>summary::-webkit-details-marker{display:none}
+.fd-root .fd-column-options>div{position:absolute;z-index:20;top:100%;right:0;min-width:170px;padding:12px;display:grid;gap:12px;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:6px;background:var(--menu-2,var(--widget-header,#17233b));color:var(--menu-2-text,var(--font-color))}
+
+.fd-crew-totals{display:flex;align-items:center;justify-content:flex-end;gap:12px 24px;flex-wrap:wrap}.fd-crew-totals>span{display:flex;align-items:baseline;gap:8px}.fd-crew-totals>span:last-child strong{font-size:20px}
+
+.fd-category-heading{display:flex;align-items:center;justify-content:center;gap:7px}.fd-root .fd-category-heading .fd-category-swatch{flex:0 0 16px;width:16px;height:16px;min-height:16px;padding:0;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:4px;background:conic-gradient(#f3c65e,#de80b8,#9296e8,#57c6cb,#f3c65e);box-shadow:none;cursor:pointer}.fd-category-swatch:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.fd-root .fd-category-heading .fd-category-trigger{border:0;background:transparent;box-shadow:none;padding:4px 0;color:inherit;font:inherit;font-weight:inherit;cursor:pointer;white-space:nowrap}
+.fd-category-filter{position:fixed;inset:auto;margin:0;width:min(290px,calc(100vw - 16px));max-height:min(520px,calc(100dvh - 16px));overflow:auto;box-sizing:border-box;padding:14px;background:var(--menu-2,var(--menu));color:var(--menu-2-text,var(--font-color));border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:14px;box-shadow:0 14px 40px #0005;font:13px var(--hub-font,sans-serif)}
+.fd-category-filter header,.fd-filter-group>div{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.fd-category-filter button{color:inherit;background:transparent;border:0;font:inherit;padding:5px 8px;cursor:pointer;border-radius:5px}.fd-category-filter button:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+.fd-category-filter label{display:flex;gap:9px;align-items:center;padding:8px 2px;cursor:pointer}.fd-category-filter input{accent-color:var(--accent);width:16px;height:16px;flex:none}.fd-category-filter select{max-width:180px;background:var(--menu);color:var(--menu-text,var(--font-color));padding:6px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:6px}.fd-filter-sort{justify-content:space-between}.fd-filter-group{border-top:1px solid color-mix(in srgb,currentColor 15%,transparent);padding-top:10px;margin-top:8px}.fd-filter-group>div{font-weight:650}.fd-category-filter :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.fd-root .fd-bills-title{text-transform:none;font-size:12px;font-weight:700;white-space:nowrap}
+
+.fd-root .fd-scroll::after{content:"";display:block;height:var(--fd-scroll-tail,0px);flex:none;pointer-events:none}
+
+/* Keep bill names white and color the category, date, amount and due columns. */
+body .widget .fd-root .fd-bill-table tbody .fd-cell-vendor,
+body .widget .fd-root .fd-bill-table tbody .fd-cell-vendor input{color:#fff!important;-webkit-text-fill-color:#fff!important}
+body .widget .fd-root .fd-bill-table tbody :is(.fd-cell-vendor,.fd-cell-now) input{font-weight:700!important}
+body .widget .fd-root .fd-bill-table tr[style*="--bill-category-color"]>td:is(.fd-cell-category,.fd-cell-day,.fd-cell-amount,.fd-cell-now) :is(button,select,a,label){color:var(--bill-category-color)!important;-webkit-text-fill-color:var(--bill-category-color)!important}
+/* Bill table density and movable controls. */
+body .widget .fd-root .fd-bill-table tbody td{height:var(--fd-row-height,43px)!important;padding-top:0!important;padding-bottom:0!important;box-sizing:border-box;vertical-align:middle}
+body .widget .fd-root .fd-bill-table tbody td :is(input:not([type=checkbox]),select,.fd-check,.fd-bill-grab,.fd-due-day){height:calc(var(--fd-row-height,43px) - 2px)!important;min-height:0!important;box-sizing:border-box;padding-top:0!important;padding-bottom:0!important}
+body .widget .fd-root .fd-bill-table .fd-pay-link{min-height:26px;max-height:calc(var(--fd-row-height,43px) - 4px);padding-top:3px;padding-bottom:3px}
+body .widget .fd-root .fd-table-tools-bar{z-index:100;max-width:calc(100vw - 16px);box-sizing:border-box}
+body .widget .fd-root .fd-tools-grip{background:transparent!important;color:inherit!important;border:0!important;box-shadow:none!important;padding:4px;min-width:24px;cursor:grab;touch-action:none;font-size:20px}
+body .widget .fd-root .fd-tools-grip:active{cursor:grabbing}
+body .widget .fd-root .fd-row-options input[type=number]{width:68px;min-width:68px;min-height:30px;padding:4px}
+body .widget .fd-root .fd-row-options select{max-width:160px;min-width:0}
+.fd-row-options small{max-width:240px;white-space:normal}
+@media(max-width:420px){.fd-table-tools-bar{gap:3px;padding:4px}.fd-root .fd-table-tools .fd-column-options>summary{padding:8px 6px;font-size:13px}}
+
+/* Emphasize table text while keeping action labels at normal weight. */
+body .widget .fd-root .fd-bill-table :is(th,td,input,select,label,strong){font-weight:700!important}
+body .widget .fd-root .fd-bill-table :is(button,.fd-pay-link){font-weight:400!important}
+
+.hub-row-drag-preview{position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none!important;user-select:none;overflow:hidden;border-radius:8px;background:var(--widget-bg,#1a2940);box-shadow:0 14px 32px #0007,0 0 0 1px #ffffff40;transform-origin:top left;will-change:transform}
+.hub-row-drag-preview *{pointer-events:none!important}
+.hub-row-drag-source{opacity:.3!important;outline:1px dashed currentColor;outline-offset:-1px}
+.hub-row-dragging,.hub-row-dragging *{cursor:grabbing!important}
+
+/* A deliberately faint stripe preserves the existing column emphasis. */
+body .widget .fd-root .fd-bill-table tbody tr:nth-child(odd)>td{background-color:transparent!important}
+body .widget .fd-root .fd-bill-table tbody tr:nth-child(even)>td{background-color:color-mix(in srgb,var(--font-color,#fff) 3%,transparent)!important}
+body .widget .fd-root .fd-bill-table tbody tr:hover>td{background-color:color-mix(in srgb,var(--font-color,#fff) 5%,transparent)!important}
+
+body .widget .fd-root .fd-bill-table tbody td button{min-height:0!important;max-height:calc(var(--fd-row-height,43px) - 2px)!important;margin-top:0!important;margin-bottom:0!important;box-sizing:border-box}
+body .widget .fd-root .fd-bill-table .fd-payment button{height:calc(var(--fd-row-height,43px) - 2px)!important}
+body .widget .fd-root .fd-bill-table .fd-payment .fd-pay-link{min-height:26px!important;max-height:calc(var(--fd-row-height,43px) - 4px)!important;padding-top:3px!important;padding-bottom:3px!important}
+
+/* Name and Due lead; metadata and row actions sit quietly behind them. */
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody td{border-color:color-mix(in srgb,var(--font-color) 9%,transparent)!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody :is(td,input,select,label,strong){font-weight:400!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody :is(.fd-cell-vendor,.fd-cell-now) input{font-weight:700!important;font-size:14px!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody :is(.fd-cell-category select,.fd-cell-day button,.fd-cell-amount input){opacity:.65;font-size:12px!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody :is(.fd-cell-category select,.fd-cell-day button,.fd-cell-amount input):is(:hover,:focus-visible){opacity:1}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table .fd-cell-category select{padding:0 9px!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody .fd-cell-number{font-size:11px;color:color-mix(in srgb,var(--font-color) 45%,transparent)!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody td:is(.fd-cell-grab,.fd-cell-delete) button{background:transparent!important;border:0!important;box-shadow:none!important;color:var(--font-color)!important;opacity:.3}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody tr:is(:hover,:focus-within) td:is(.fd-cell-grab,.fd-cell-delete) button{opacity:.8}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody input[type=checkbox]{opacity:.5;accent-color:var(--font-color)}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table tbody input[type=checkbox]:is(:hover,:focus-visible){opacity:1}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table .fd-payment button{opacity:.45;font-size:11px}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table .fd-payment button:is(:hover,:focus-visible){opacity:1}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table thead th{color:color-mix(in srgb,var(--font-color) 60%,transparent)!important;font-weight:500!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table thead th:has([data-fd-header=vendor]),
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table thead th:has([data-fd-resize=now]){color:var(--font-color)!important;font-weight:750!important}
+
+body .widget .fd-root #fd-bills .fd-bill-table tbody :is(.fd-cell-grab,.fd-cell-delete) button{background:transparent!important;border:0!important;box-shadow:none!important;color:var(--font-color)!important;opacity:.2!important}
+body .widget .fd-root #fd-bills .fd-bill-table tbody tr:is(:hover,:focus-within) :is(.fd-cell-grab,.fd-cell-delete) button{opacity:.55!important}
+body .widget .fd-root #fd-bills .fd-bill-table tbody input[type=checkbox]{opacity:.35!important;accent-color:var(--font-color)}
+body .widget .fd-root #fd-bills .fd-bill-table tbody input[type=checkbox]:is(:hover,:focus-visible){opacity:.8!important}
+body .widget .fd-root #fd-bills .fd-bill-table :is(.fd-cell-category select,.fd-cell-amount input){font-weight:400!important}
+body .widget .fd-root #fd-bills .fd-bill-table tbody td :is(input:not([type=checkbox]),select){padding-top:0!important;padding-bottom:0!important}
+
+.fd-category-menu-actions{display:flex;gap:6px;flex-wrap:wrap;padding:4px 0 10px;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent);margin-bottom:8px}
+body .widget .fd-root #fd-bills .fd-bill-table .fd-cell-category select{text-align:right!important;text-align-last:right!important}
+
+/* Quiet category rollup, using the same due calculation as the Bills footer. */
+.fd-root .fd-category-totals{margin:8px 12px 20px;max-width:640px}
+.fd-root .fd-category-totals h3{font-size:14px;text-transform:none;letter-spacing:0;border:0;margin:0 0 5px;padding:0}
+.fd-root .fd-category-totals p{font-size:11px;opacity:.55;margin:0 0 12px;line-height:1.5}
+body .widget .fd-root .fd-category-totals-table{min-width:0;width:100%;font-size:12px}
+body .widget .fd-root .fd-category-totals-table th:first-child{width:46%;text-align:left}
+body .widget .fd-root .fd-category-totals-table :is(th,td){padding:9px 10px!important;border-color:color-mix(in srgb,var(--font-color) 9%,transparent);text-align:right;font-variant-numeric:tabular-nums}
+body .widget .fd-root .fd-category-totals-table tbody th{background:transparent;font-size:12px;font-weight:400;text-transform:none;letter-spacing:0}
+body .widget .fd-root .fd-category-totals-table tbody td{background:transparent}
+body .widget .fd-root .fd-category-totals-table tbody tr:nth-child(even)>*{background:color-mix(in srgb,var(--font-color) 3%,transparent)}
+body .widget .fd-root .fd-category-totals-table tfoot :is(th,td){font-weight:700}
+/* Reserve space for the larger Checks footer total. */
+body .widget .fd-root .fd-pipeline thead th:nth-child(6){width:190px}
+body .widget .fd-root .fd-pipeline tfoot td:has([data-fd-out="incoming"]){padding-left:8px!important;padding-right:8px!important;text-align:right}
+
+.fd-category-totals-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.fd-category-totals-heading label{display:flex;align-items:center;gap:8px;font-size:12px}
+body .widget .fd-root .fd-category-totals-heading select{width:auto;max-width:100%;min-height:32px;padding:5px 8px;border:1px solid color-mix(in srgb,var(--font-color) 18%,transparent);border-radius:6px;background:var(--menu-2,var(--widget-bg));color:var(--font-color);font:inherit}
+body .widget .fd-root .fd-category-totals-table tbody tr[style*="--bill-category-color"] :is(th,td,strong){color:var(--bill-category-color)!important}
+body .widget .fd-root .fd-category-totals-table tbody tr[style*="--bill-category-color"] th{box-shadow:inset 2px 0 var(--bill-category-color)}
+
+/* One aligned payment action, with a quiet edit affordance alongside it. */
+body .widget .fd-root #fd-bills .fd-payment{display:grid;grid-template-columns:minmax(0,1fr) 18px;gap:3px;align-items:center;width:min(100%,76px);margin:0 auto;min-height:30px}
+body .widget .fd-root #fd-bills .fd-payment .fd-pay-link,
+body .widget .fd-root #fd-bills .fd-payment>button:not(.fd-payment-edit){grid-column:1;display:flex;align-items:center;justify-content:center;gap:4px;box-sizing:border-box;width:100%;height:26px!important;min-height:26px!important;padding:0 4px!important;line-height:1;font-size:11px!important;font-weight:400!important;white-space:nowrap}
+body .widget .fd-root #fd-bills .fd-payment .fd-pay-link{border:1px solid color-mix(in srgb,var(--font-color) 20%,transparent)!important;border-radius:5px;background:color-mix(in srgb,var(--font-color) 5%,transparent)!important;box-shadow:none!important;text-decoration:none!important}
+body .widget .fd-root #fd-bills .fd-payment .fd-pay-link:hover{border-color:color-mix(in srgb,var(--font-color) 40%,transparent)!important;background:color-mix(in srgb,var(--accent) 15%,transparent)!important}
+body .widget .fd-root #fd-bills .fd-payment svg{display:block;width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+body .widget .fd-root #fd-bills .fd-payment .fd-payment-edit{grid-column:2;display:grid;place-items:center;width:18px;height:26px!important;min-height:0!important;padding:0!important;opacity:0;transition:opacity .12s;border-radius:4px;text-decoration:none!important}
+body .widget .fd-root #fd-bills tr:is(:hover,:focus-within) .fd-payment .fd-payment-edit{opacity:.5}
+body .widget .fd-root #fd-bills .fd-payment .fd-payment-edit:is(:hover,:focus-visible){opacity:1}
+@media(hover:none){body .widget .fd-root #fd-bills .fd-payment .fd-payment-edit{opacity:.5}}
+@media(prefers-reduced-motion:reduce){body .widget .fd-root #fd-bills .fd-payment .fd-payment-edit{transition:none}}
+
+/* The cell itself is the Pay target; editing remains a separate hover action. */
+body .widget .fd-root #fd-bills .fd-bill-table td.fd-cell-pay{position:relative;padding:0!important}
+body .widget .fd-root #fd-bills .fd-cell-pay .fd-payment{position:static;display:block;width:100%;min-height:0;margin:0}
+body .widget .fd-root #fd-bills .fd-cell-pay .fd-payment .fd-pay-link{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;width:100%;height:100%!important;min-height:0!important;max-height:none!important;padding:0!important;border:0!important;border-radius:0;background:transparent!important;font-size:13px!important}
+body .widget .fd-root #fd-bills .fd-cell-pay .fd-payment .fd-pay-link:hover{background:color-mix(in srgb,var(--font-color) 6%,transparent)!important}
+body .widget .fd-root #fd-bills .fd-cell-pay .fd-payment .fd-payment-edit{position:absolute;right:2px;top:50%;transform:translateY(-50%);z-index:2}
+body .widget .fd-root #fd-bills .fd-cell-pay .fd-payment>button:not(.fd-payment-edit){height:calc(var(--fd-row-height,43px) - 2px)!important}
+/* Separate dashboard tables without adding space inside their rows. */
+body .widget .fd-root[data-fd-dashboard]>.fd-scroll[data-mode=list]>.fd-section{margin-bottom:28px!important}
+body .widget .fd-root[data-fd-dashboard]>.fd-scroll[data-mode=list]>.fd-section:last-of-type{margin-bottom:0!important}
+body .widget .fd-root[data-fd-dashboard] .fd-category-totals{margin-top:28px}
+@container(max-width:740px){body .widget .fd-root[data-fd-dashboard]>.fd-scroll[data-mode=list]>.fd-section{margin-bottom:20px!important}body .widget .fd-root[data-fd-dashboard]>.fd-scroll[data-mode=list]>.fd-section:last-of-type{margin-bottom:0!important}}
+
+body .widget .fd-root #fd-materials .fd-expense-table thead th{position:relative;width:auto;min-width:0;padding-right:16px!important}
+body .widget .fd-root #fd-materials .fd-expense-table .fd-expense-resize{position:absolute;right:-4px;top:0;bottom:0;width:9px;cursor:col-resize;touch-action:none;z-index:4}
+.fd-expense-resize::after{content:"";position:absolute;left:4px;top:25%;bottom:25%;width:1px;background:color-mix(in srgb,var(--font-color) 25%,transparent)}
+.fd-expense-resize:is(:hover,:focus-visible)::after{width:2px;background:var(--accent)}
+body .widget .fd-root #fd-materials .fd-expense-table tbody tr[data-excluded=true]>td:nth-child(-n+3){opacity:.45}
+body .widget .fd-root #fd-materials .fd-expense-table tbody td:nth-child(4){text-align:center}
+/* Checked bill controls clearly communicate inclusion. */
+body .widget .fd-root #fd-bills .fd-bill-table tbody input[type=checkbox]:checked{opacity:1!important;accent-color:var(--button-primary,var(--accent))}
+body .widget .fd-root #fd-bills .fd-bill-table tbody input[type=checkbox]:not(:checked){opacity:.4!important}
+body .widget .fd-root #fd-bills .fd-bill-table tbody input[type=checkbox]:focus-visible{opacity:1!important;outline:2px solid var(--font-color);outline-offset:3px}
+
+/* Category totals: compact title, header sorting and adjustable table bounds. */
+body .widget .fd-root .fd-category-totals{max-width:none}
+body .widget .fd-root .fd-category-totals-heading{margin-bottom:6px}
+body .widget .fd-root .fd-category-totals-heading h3{margin:0}
+.fd-category-totals-frame{position:relative;max-width:100%;box-sizing:border-box;padding-bottom:14px}
+.fd-category-totals-frame>.fd-table-scroll{height:100%;max-height:100%;box-sizing:border-box;overflow:auto}
+body .widget .fd-root .fd-category-totals-table{min-width:340px}
+body .widget .fd-root .fd-category-totals-table th:first-child{width:auto}
+body .widget .fd-root .fd-category-totals-table thead th{position:relative;padding-right:15px!important}
+.fd-category-sort{position:relative;display:inline-flex;align-items:center;min-height:24px;cursor:pointer}
+body .widget .fd-root .fd-category-sort select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;min-height:0}
+.fd-category-sort:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.fd-category-column-resize{position:absolute;right:-4px;top:0;bottom:0;width:9px;cursor:col-resize;touch-action:none;z-index:3}
+.fd-category-column-resize::after{content:"";position:absolute;left:4px;top:25%;bottom:25%;width:1px;background:color-mix(in srgb,var(--font-color) 25%,transparent)}
+.fd-category-column-resize:is(:hover,:focus-visible)::after{background:var(--accent);width:2px}
+body .widget .fd-root .fd-category-table-resize{position:absolute;bottom:0;right:0;width:18px;height:14px;min-height:0;padding:0;background:transparent!important;border:0!important;box-shadow:none!important;cursor:nwse-resize;touch-action:none;opacity:.55}
+.fd-category-table-resize::after{content:"";position:absolute;right:3px;bottom:3px;width:8px;height:8px;border-right:2px solid var(--font-color);border-bottom:2px solid var(--font-color)}
+
+/* Share the Bills footer instead of reserving a separate summary block. */
+body .widget .fd-root #fd-bills .fd-bill-footer{grid-template-columns:auto minmax(340px,1fr) minmax(230px,340px);gap:18px;align-items:start}
+body .widget .fd-root #fd-bills .fd-bill-footer>.fd-category-totals{margin:0;min-width:0;max-width:100%;border:0;background:transparent;box-shadow:none}
+body .widget .fd-root #fd-bills .fd-category-totals>summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer;font-size:14px;font-weight:650;line-height:20px;padding:7px 0;margin:0}
+.fd-category-totals>summary::-webkit-details-marker{display:none}
+.fd-category-totals>summary::before{content:"▸";font-size:12px;opacity:.6}
+.fd-category-totals[open]>summary::before{content:"▾"}
+@container(max-width:1000px){body .widget .fd-root #fd-bills .fd-bill-footer{grid-template-columns:minmax(0,1fr) minmax(220px,1fr)}body .widget .fd-root #fd-bills .fd-bill-footer>.fd-category-totals{grid-column:1 / -1;grid-row:2}}
+@container(max-width:540px){body .widget .fd-root #fd-bills .fd-bill-footer{grid-template-columns:minmax(0,1fr)}body .widget .fd-root #fd-bills .fd-bill-footer>.fd-category-totals{grid-row:3}body .widget .fd-root #fd-bills .fd-bill-footer>.fd-summary{grid-row:2}}
+
+/* Keep payment completion distinct and the calculation header on one line. */
+body .widget .fd-root #fd-bills .fd-bill-table .fd-cell-paid input[type=checkbox]:checked{background:transparent!important;border-color:color-mix(in srgb,var(--font-color) 35%,transparent)!important;opacity:1!important}
+body .widget .fd-root #fd-bills .fd-bill-table .fd-cell-paid input[type=checkbox]:checked::before{background:#34d399!important}
+body .widget .fd-root .fd-bill-table tr[data-paid="true"] .fd-cell-now input{text-decoration:line-through;text-decoration-thickness:2px}
+body .widget .fd-root .fd-bill-table .fd-bulk-label{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex-wrap:nowrap;font-size:10px}
+body .widget .fd-root .fd-bill-table .fd-bulk-label input{flex-shrink:0;margin:0}
+
+/* Calculation selections stay quiet: hollow boxes and muted gray marks. */
+body .widget .fd-root #fd-bills .fd-bill-table :is(.fd-cell-auto input,.fd-cell-nowOn input,.fd-cell-lateOn input,.fd-cell-bridgeOn input,input.fd-bulk-check):is(:checked,:indeterminate){background:transparent!important;border-color:color-mix(in srgb,var(--font-color) 25%,transparent)!important;opacity:1!important}
+body .widget .fd-root #fd-bills .fd-bill-table :is(.fd-cell-auto input,.fd-cell-nowOn input,.fd-cell-lateOn input,.fd-cell-bridgeOn input,input.fd-bulk-check):checked::before{background:#85858f!important}
+body .widget .fd-root #fd-bills .fd-bill-table input.fd-bulk-check:indeterminate::after{background:#85858f!important}

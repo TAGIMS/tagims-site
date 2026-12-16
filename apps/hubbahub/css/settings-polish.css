@@ -1,0 +1,62 @@
+/* Keep the established hierarchy; simplify the controls inside it. */
+body.menu-open #menuEdgeTrigger{visibility:hidden;pointer-events:none}
+#panel .settings-account-footer{position:sticky;bottom:-22px;z-index:31;margin:0 -22px -22px;padding:10px 22px;background:color-mix(in srgb,var(--menu) 94%,transparent);border-top:1px solid var(--settings-line);backdrop-filter:blur(18px);min-height:60px;box-sizing:border-box}
+#panel #ops-account{position:static;width:38px;height:38px;background:var(--settings-fill);color:var(--font-color);border-color:var(--settings-line)}
+#panel .theme-save-modes{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:8px;background:var(--settings-fill);margin-bottom:16px}
+#panel .theme-save-modes button{font:600 12px inherit;font-size:12px;border:0;border-radius:6px;padding:10px 4px;background:transparent;color:var(--font-color);cursor:pointer}
+#panel .theme-save-modes button[aria-pressed=true]{background:var(--button-primary);color:var(--button-primary-text)}
+#panel .theme-save-section .palette-theme-save{flex-direction:column;gap:12px}
+#panel .theme-save-section .palette-theme-save input{width:100%;box-sizing:border-box}
+#panel .theme-save-section .theme-background-option{margin-top:12px}
+#panel .theme-save-section .palette-overrides{margin:0;padding:0;border:0;background:none}
+#panel .theme-save-section .palette-override-label{display:grid;gap:6px}
+#panel .palette-fine .style-subsection-content,#panel .palette-main-dials{display:grid;grid-template-columns:1fr;gap:2px}
+#panel :is(.palette-fine,.palette-main-dials) .setting.compact-dial-row{display:grid;grid-template-columns:minmax(0,1fr) 112px;grid-column:1/-1;align-items:center;min-height:56px;padding:8px 0;gap:10px;border:0;border-bottom:1px solid var(--settings-line);border-radius:0;background:none;text-align:left;box-shadow:none}
+#panel .compact-dial-row>span:first-child{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:550}
+.compact-dial-row>span:first-child svg{width:18px;height:18px;flex:none;opacity:.8}
+#panel .compact-dial-row .board-knob{display:flex;flex-direction:row;align-items:center;gap:12px;justify-content:flex-end}
+#panel .compact-dial-row .board-knob-dial,#panel .compact-dial-row .angle-dial{width:32px;height:32px;flex:none}
+#panel .compact-dial-row .board-knob-dial>span{inset:3px}
+#panel .compact-dial-row .board-knob-dial>span:before{height:7px}
+#panel .compact-dial-row .board-knob-value button{display:none}
+#panel .compact-dial-row .board-knob-value input{width:48px;padding:7px 0;font-size:12px}
+#panel .compact-dial-row .angle-dial-wrap{display:flex;flex-direction:row;align-items:center;gap:12px;padding:0}
+#panel .compact-dial-row .angle-dial-readout{min-width:48px;text-align:right;font-size:12px;font-weight:500}
+#panel .palette-fine .compact-slider-row,#panel .palette-main-dials .compact-slider-row{display:grid;grid-template-columns:90px minmax(0,1fr);min-height:52px;padding:6px 0;gap:12px;border-bottom:1px solid var(--settings-line)}
+#panel .palette-fine .setting:has(.setting-select){grid-template-columns:72px minmax(0,1fr)}
+/* Titles and top-level content remain inside curved window corners. */
+.widget{--corner-safe-inset:max(12px,calc(var(--widget-radius,18px) * .65))}
+.widget .widget-window-header{padding-inline:max(12px,calc(var(--widget-radius,18px) * .55))}
+.widget.no-window-header .widget-content{padding-top:max(12px,calc(var(--widget-radius,18px) * .45))}
+.widget .widget-inline-label{padding:8px var(--corner-safe-inset);box-sizing:border-box;margin:0;min-width:0;overflow-wrap:anywhere}
+.widget.no-window-header .hub-widget-header{padding-inline:var(--corner-safe-inset)}
+.widget.no-window-header .hub-widget:first-child{padding-inline:max(12px,calc(var(--widget-radius,18px) * .5))}
+.widget .hub-widget-title{min-width:0;overflow-wrap:anywhere}
+/* Page manager footer and outside-click dismissal retain the native dialog. */
+dialog.hub-pages-editor footer{justify-content:space-between}
+dialog.hub-pages-editor footer [data-add]{order:0}
+dialog.hub-pages-editor footer [data-done]{order:1}
+.widget-settings-popover[data-settings-type=clock] .clock-settings-group{font-size:12px;letter-spacing:0;text-transform:none;color:var(--font-color);background:color-mix(in srgb,var(--font-color) 7%,transparent);padding:10px 12px;margin:14px 0 5px;border:0;border-left:2px solid var(--accent);border-radius:4px}
+.clock-mode-picker{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0 10px}
+.clock-mode-picker button{border:1px solid color-mix(in srgb,var(--font-color) 20%,transparent);border-radius:9px;background:transparent;color:var(--font-color);padding:12px 8px;font:600 13px inherit;cursor:pointer}
+.clock-mode-picker button[aria-pressed=true]{background:var(--button-primary);color:var(--button-primary-text);border-color:transparent}
+.widget-settings-popover[data-settings-type=clock] .widget-app-settings .setting{min-height:44px;gap:12px}
+.widget-settings-popover[data-settings-type=clock] .widget-app-settings input[type=color]{width:42px;height:28px;padding:2px;border:1px solid color-mix(in srgb,var(--font-color) 20%,transparent);border-radius:7px;background:transparent}
+#panel :is(.compact-dial-row,.compact-slider-row)>span:first-child,#panel .compact-dial-row>span:first-child span,#panel .compact-dial-row svg{color:var(--font-color)!important}
+.widget .widget-window-header{padding-left:max(38px,calc(var(--widget-radius,18px) * .65));padding-right:82px}
+.widget-settings-popover[data-settings-type=clock] .widget-popover-header{display:flex;flex-wrap:wrap;gap:8px}
+.widget-settings-popover[data-settings-type=clock] .widget-popover-header .widget-size-preset{flex-basis:100%;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:12px;font-size:12px;margin-top:10px}
+.widget-settings-popover[data-settings-type=clock]{width:min(320px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+.widget-settings-popover[data-settings-type=clock] .widget-app-settings .setting>span:first-child{color:var(--font-color)}
+
+.widget-settings-popover{color:var(--font-color)}
+.widget-settings-popover :is(.setting>span:first-child,.widget-popover-header h3,.widget-size-preset,.widget-settings-section-title){color:var(--font-color)!important}
+.widget-settings-popover :is(select,input[type=text]){color:var(--font-color);background:color-mix(in srgb,var(--font-color) 7%,transparent);border:1px solid color-mix(in srgb,var(--font-color) 18%,transparent)}
+.widget-settings-popover .widget-settings-section-title{letter-spacing:.04em;font-size:11px;opacity:.7}
+.widget-settings-popover[data-settings-type=clock] .widget-popover-header h3{flex:1}
+.widget-settings-popover[data-settings-type=clock] .widget-popover-header .widget-size-preset{font-size:12px;text-align:left}
+
+/* The outer window owns clipping; a second rounded content mask cut off labels. */
+.widget .widget-content{border-radius:0}
+.widget .hub-widget-title,.widget .notes-pad{color:var(--font-color)}
+.widget .notes-pad-status{padding:0 8px 4px;box-sizing:border-box;color:var(--font-color)}

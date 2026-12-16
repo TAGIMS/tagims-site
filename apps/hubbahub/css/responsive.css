@@ -30,13 +30,13 @@
 
     body[data-hub-layout="freeform"][data-hub-canvas-scroll="true"] { overflow:auto; }
 /* HUB GUIDE ============================================================
- * STYLE RULE: body[data-hub-layout="freeform"] > .widget:not(.focused)
+ * STYLE RULE: body[data-hub-layout="freeform"] .hub-page > .widget:not(.focused)
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
-    body[data-hub-layout="freeform"] > .widget:not(.focused) { top:50dvh; left:var(--hub-viewport-center-x,50vw); max-width:none; max-height:none; }
+    body[data-hub-layout="freeform"] .hub-page > .widget:not(.focused) { top:50dvh; left:var(--hub-viewport-center-x,50vw); max-width:none; max-height:none; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-responsive-state] .widget-content
  * Presentation for the elements matched by this selector.
@@ -266,7 +266,7 @@
 
 
 
-    .widget[data-content-type="performance"][data-responsive-state] .performance-widget { display:grid!important; width:100%; height:100%; min-height:0; grid-template-rows:minmax(0,1fr) 28px auto!important; gap:8px!important; padding:0!important; align-content:stretch!important; }
+    .widget[data-content-type="performance"][data-responsive-state] .performance-widget { display:grid!important; width:100%; height:100%; min-height:0; grid-template-rows:minmax(0,3fr) minmax(0,2fr) auto!important; gap:8px!important; padding:0!important; align-content:stretch!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-responsive-state] .performance-cockpit
  * Presentation for the elements matched by this selector.
@@ -274,7 +274,7 @@
 
 
 
-    .widget[data-content-type="performance"][data-responsive-state] .performance-cockpit { display:grid!important; grid-template-columns:repeat(3,minmax(0,1fr))!important; place-items:center!important; position:relative; min-height:0!important; width:100%!important; height:100%!important; padding:0!important; }
+    .widget[data-content-type="performance"][data-responsive-state] .performance-cockpit { display:grid!important; grid-template-columns:repeat(3,minmax(0,1fr))!important; place-items:center!important; position:relative;container-type:size; min-height:0!important; width:100%!important; height:100%!important; padding:0!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-responsive-state] .performance-gauge
  * Presentation for the elements matched by this selector.
@@ -282,7 +282,7 @@
 
 
 
-    .widget[data-content-type="performance"][data-responsive-state] .performance-gauge { display:block!important; position:relative!important; left:auto!important; top:auto!important; opacity:1!important; visibility:visible!important; width:min(30cqw,75cqh)!important; max-width:100%!important; max-height:100%!important; }
+    .widget[data-content-type="performance"][data-responsive-state] .performance-gauge { display:block!important; position:relative!important; left:auto!important; top:auto!important; opacity:1!important; visibility:visible!important; width:min(30cqw,100cqh)!important; max-width:100%!important; max-height:100%!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-responsive-state] .performance-gauge-nav
  * Presentation for the elements matched by this selector.
@@ -298,7 +298,7 @@
 
 
 
-    .widget[data-content-type="performance"][data-responsive-state] .performance-telemetry { display:grid!important; width:100%!important; min-width:0; grid-template-columns:auto minmax(0,1fr) auto!important; }
+    .widget[data-content-type="performance"][data-responsive-state] .performance-telemetry { display:grid!important; width:100%!important; min-width:0; grid-template-columns:1fr auto!important;grid-template-rows:auto minmax(0,1fr)!important;height:100%;box-sizing:border-box;gap:4px!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-responsive-state] .performance-instruments
  * Presentation for the elements matched by this selector.
@@ -314,7 +314,7 @@
 
 
 
-    .widget[data-content-type="performance"][data-performance-layout="cluster"] .performance-widget { grid-template-rows:minmax(0,1fr) 28px!important; }
+    .widget[data-content-type="performance"][data-performance-layout="cluster"] .performance-widget { grid-template-rows:minmax(0,3fr) minmax(0,2fr)!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-performance-layout="cluster"] .performance-instruments
  * Presentation for the elements matched by this selector.
@@ -330,15 +330,15 @@
 
 
 
-    .widget[data-content-type="performance"][data-performance-layout="single"] .performance-widget { grid-template-rows:minmax(0,1fr)!important; gap:0!important; }
+    .widget[data-content-type="performance"][data-performance-layout="single"] .performance-widget { grid-template-rows:minmax(0,3fr) minmax(0,2fr)!important; gap:6px!important; }
 /* HUB GUIDE ============================================================
- * STYLE RULE: .widget[data-content-type="performance"][data-performance-layout="single"] :is(.performance-telemetry,.performance-instruments)
+ * STYLE RULE: .widget[data-content-type="performance"][data-performance-layout="single"] .performance-instruments
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
-    .widget[data-content-type="performance"][data-performance-layout="single"] :is(.performance-telemetry,.performance-instruments) { display:none!important; }
+    .widget[data-content-type="performance"][data-performance-layout="single"] .performance-instruments { display:none!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-performance-layout="single"] .performance-cockpit
  * Presentation for the elements matched by this selector.
@@ -354,7 +354,7 @@
 
 
 
-    .widget[data-content-type="performance"][data-performance-layout="single"] .performance-gauge { display:none!important; width:min(94cqw,94cqh)!important; }
+    .widget[data-content-type="performance"][data-performance-layout="single"] .performance-gauge { display:none!important; width:min(80cqw,100cqh)!important; }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget[data-content-type="performance"][data-performance-layout="single"] .performance-gauge.is-active
  * Presentation for the elements matched by this selector.
@@ -696,49 +696,49 @@
 
     .snap-guide-label { max-width:min(240px,calc(100vw - 16px)); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; }
 /* HUB GUIDE ============================================================
- * STYLE RULE: body[data-hub-layout="flow"] > .widget:not(.focused)
+ * STYLE RULE: body[data-hub-layout="flow"] .hub-page > .widget:not(.focused)
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
     /* Fluid rows share one gap and fill their entire allocated area. */
-    body[data-hub-layout="flow"] > .widget:not(.focused) {
+    body[data-hub-layout="flow"] .hub-page > .widget:not(.focused) {
       width:100%; min-width:0; height:var(--hub-flow-height,168px);
       justify-self:stretch; align-self:stretch;
     }
 /* HUB GUIDE ============================================================
- * STYLE RULE: body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month
+ * STYLE RULE: body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
-    body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month { display:grid; grid-template-rows:auto minmax(0,1fr); }
+    body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month { display:grid; grid-template-rows:auto minmax(0,1fr); }
 /* HUB GUIDE ============================================================
- * STYLE RULE: body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month-name
+ * STYLE RULE: body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month-name
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
-    body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month-name { font-size:clamp(12px,6cqw,18px); padding-inline:28px; text-align:center; margin:0 0 4px; }
+    body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-month-name { font-size:clamp(12px,6cqw,18px); padding-inline:28px; text-align:center; margin:0 0 4px; }
 /* HUB GUIDE ============================================================
- * STYLE RULE: body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-grid
+ * STYLE RULE: body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-grid
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
-    body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-grid { height:100%; }
+    body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] .calendar-grid { height:100%; }
 /* HUB GUIDE ============================================================
- * STYLE RULE: body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] :is(.calendar-day,.calendar-day-name)
+ * STYLE RULE: body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] :is(.calendar-day,.calendar-day-name)
  * Presentation for the elements matched by this selector.
  * ====================================================================== */
 
 
 
-    body[data-hub-layout="flow"] > .widget[data-flow-state="icon"][data-content-type="calendar"] :is(.calendar-day,.calendar-day-name) { font-size:clamp(10px,5cqw,15px); }
+    body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"][data-content-type="calendar"] :is(.calendar-day,.calendar-day-name) { font-size:clamp(10px,5cqw,15px); }
 /* HUB GUIDE ============================================================
  * STYLE RULE: .widget.is-layout-animating
  * Presentation for the elements matched by this selector.
@@ -773,7 +773,7 @@
 
 /* Classic workspace controls; existing hover and click-to-pin handlers retained. */
 /* Invisible Settings hover zone stops above the window manager. */
-body .menu-edge-trigger { display:block; position:fixed; inset:0 auto calc(104px + env(safe-area-inset-bottom,0px)) 0; width:12px; z-index:100020; }
+body .menu-edge-trigger { display:grid;position:fixed;inset:50% auto auto 0;width:24px;height:92px;transform:translateY(-50%);z-index:100020; }
 body .topbar { top:calc(22px + env(safe-area-inset-top,0px)); left:20px; width:46px; height:46px; z-index:200010; transform:none; }
 body #minimizedToggle[hidden] { display:none; }
 body .topbar #openMenu { display:grid; place-items:center; width:46px; height:46px; padding:0; }
@@ -789,14 +789,14 @@ body #widgetAdder .widget-adder-categories { flex-wrap:wrap; overflow:visible; }
 .alignment-option { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 0; }
 .alignment-option input { accent-color:var(--accent); width:32px; height:20px; cursor:pointer; }
 body[data-arrangement-mode="freeform"] { display:block; padding:0; overflow:auto; }
-body[data-arrangement-mode="freeform"] > .widget:not(.focused) { position:absolute; width:var(--widget-width); height:var(--widget-height); max-width:none; max-height:none; }
+body[data-arrangement-mode="freeform"] .hub-page > .widget:not(.focused) { position:absolute; width:var(--widget-width); height:var(--widget-height); max-width:none; max-height:none; }
 .widget[data-content-type="notes"] .notes-pad { line-height:28px; background-size:100% 28px; background-attachment:local; }
 .widget[data-responsive-state="wide"] .hub-data-widget { min-width:0; min-height:0; }
 @media (prefers-reduced-motion:reduce) { body #widgetAdder { transition:none; } }
 
 .widget-size-preset { display:grid; gap:6px; margin:10px 0 14px; }
 .widget-size-preset select { min-width:0; width:100%; padding:8px; color:inherit; background:var(--menu); border:1px solid var(--hub-line); border-radius:8px; }
-body[data-hub-layout="flow"] > .widget[data-flow-state="icon"] { max-width:200px; justify-self:center; }
+body[data-hub-layout="flow"] .hub-page > .widget[data-flow-state="icon"] { max-width:200px; justify-self:center; }
 
 .layout-section .style-subsection-content { padding:6px 0 12px; }
 .saved-layout-controls { display:grid; gap:10px; }
@@ -988,9 +988,9 @@ body[data-hub-layout="flow"] > .widget[data-flow-state="icon"] { max-width:200px
 .wx-app .wx-nav { display:grid;place-items:center; }
 .wx-app [data-wx="play"] { display:flex;align-items:center;justify-content:center;gap:7px; }
 /* Performance dashboard: open instruments separated by quiet vertical rules. */
-.widget[data-content-type="performance"][data-performance-layout="dashboard"] .performance-widget { grid-template-rows:minmax(0,1fr) 28px auto!important;gap:4px!important; }
-.widget[data-content-type="performance"] .performance-telemetry { height:28px!important;min-height:0!important;align-self:start; }
-.widget[data-content-type="performance"] .performance-chart { height:28px!important; }
+.widget[data-content-type="performance"][data-performance-layout="dashboard"] .performance-widget { grid-template-rows:minmax(0,3fr) minmax(0,2fr) auto!important;gap:4px!important; }
+.widget[data-content-type="performance"] .performance-telemetry { height:100%!important;min-height:0!important;align-self:stretch; }
+.widget[data-content-type="performance"] .performance-chart { height:100%!important; }
 .widget[data-content-type="performance"] .performance-mini { background:none!important;border:0!important;border-radius:0!important;box-shadow:none!important; }
 .widget[data-content-type="performance"] .performance-mini > span { border:0!important;padding-top:3px!important;margin-top:6px!important; }
 .widget[data-content-type="performance"] .performance-instruments { gap:8px 0; }
@@ -998,3 +998,5 @@ body[data-hub-layout="flow"] > .widget[data-flow-state="icon"] { max-width:200px
 
 /* Keep surface gradients and gloss out of the translucent outer border. */
 .widget, body.widget-basic .widget { background-clip:padding-box; }
+
+.wx-compact .wx-page[data-current="false"]{display:none}.wx-compact .wx-day .wx-art{max-height:calc(var(--wx-page-height) - 64px);object-fit:contain}.wx-compact .wx-days{min-width:380px}.wx-compact.wx-icon .wx-days{min-width:0}
