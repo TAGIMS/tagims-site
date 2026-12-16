@@ -3,6 +3,17 @@
   const tables=['clients','projects','project_members','walkthroughs','photos','estimates','estimate_items','field_items','pipeline_entries',...localTables];
   let session=null, mode='signed-out', data=Object.fromEntries(tables.map(t=>[t,[]]));
   let dbPromise, refreshPromise, generation=0, authEpoch=0;
+  let businessProfile=null;
+  function firstName(){
+    if(mode!=='cloud'||!session?.user)return '';
+    const {id:uid,user_metadata:profile}=session.user;
+    const names=[businessProfile?.uid===uid?businessProfile.name:'',profile?.first_name,profile?.full_name,profile?.display_name,profile?.name];
+    return names.find(n=>typeof n==='string'&&n.trim())?.trim().split(/\s+/)[0]||'';
+  }
+  async function readBusinessProfile(uid){
+    const rows=await request('/rest/v1/ops_user_preferences?user_id=eq.'+id(uid)+'&select=business_first_name');
+    return {uid,name:rows?.[0]?.business_first_name};
+  }
   const crewPortal=!!globalThis.document?.currentScript?.hasAttribute('data-crew-portal');
   const namespace=crewPortal?'tagims-crew':'tagims-ops';
   const sessionKey=namespace+'-session';
@@ -44,6 +55,7 @@
   const id=v=>{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))throw new Error('Invalid record ID.');return v;};
   async function reload(){
     const run=++generation,startedMode=mode,startedUser=session?.user?.id;let next;
+    const profile=startedMode==='cloud'&&!crewPortal&&startedUser?readBusinessProfile(startedUser).catch(()=>null):null;
     if(mode==='demo'){const rows=await local(s=>s.getAll());next=Object.fromEntries(tables.map(t=>[t,rows.filter(r=>r._table===t)]));}
     else if(mode==='cloud'&&crewPortal){
       const dashboard=await request('/functions/v1/pcolahome-dev-portal',{method:'POST',body:JSON.stringify({action:'dashboard',role:'crew'})});
@@ -54,7 +66,9 @@
     else if(mode==='cloud'){
       const results=await Promise.all(tables.map(async t=>{if(localTables.includes(t))return [t,[]];const all=[];for(let offset=0;;offset+=1000){const rows=await request(`/rest/v1/ops_${t}?select=*&order=${t==='project_members'?'project_id':'id'}&limit=1000&offset=${offset}`);all.push(...rows);if(rows.length<1000)break;}return [t,all];}));next=Object.fromEntries(results);
     }else next=Object.fromEntries(tables.map(t=>[t,[]]));
+    const resolved=await profile;
     if(run!==generation||mode!==startedMode||session?.user?.id!==startedUser)return;
+    if(resolved||businessProfile?.uid!==startedUser)businessProfile=resolved;
     data=next;
     emit();
   }
@@ -321,7 +335,7 @@
     if(mode!=='cloud')throw new Error('Sign in to your shared photo library first.');
     return request('/functions/v1/pcolahome-dev-gallery',{method:'POST',body:JSON.stringify({target:'pcolahome-development',action:'remove',photoId:photo.id})});
   }
-  window.OpsStore={get mode(){return mode;},get user(){return session?.user;},get data(){return data;},on(fn){listeners.add(fn);return()=>listeners.delete(fn);},reload,save,deleteClient,upload,portalRequest:body=>request('/functions/v1/pcolahome-dev-portal',{method:'POST',body:JSON.stringify(body)}),publishDevPhoto,readDevGallery,removeDevPhoto,assignPhoto,image,thumbnail,review,publication,exportBackup,backupWorkspace,checkWorkspace,restoreWorkspace,refreshWorkspace:changed,reorderPipeline,organizePhotos,canTrashPhoto,setPhotoTrash,appendProjectRecord,projectBudget,reorderProjects,
+  window.OpsStore={get businessFirstName(){return firstName();},get mode(){return mode;},get user(){return session?.user;},get data(){return data;},on(fn){listeners.add(fn);return()=>listeners.delete(fn);},reload,save,deleteClient,upload,portalRequest:body=>request('/functions/v1/pcolahome-dev-portal',{method:'POST',body:JSON.stringify(body)}),publishDevPhoto,readDevGallery,removeDevPhoto,assignPhoto,image,thumbnail,review,publication,exportBackup,backupWorkspace,checkWorkspace,restoreWorkspace,refreshWorkspace:changed,reorderPipeline,organizePhotos,canTrashPhoto,setPhotoTrash,appendProjectRecord,projectBudget,reorderProjects,
     async timeRequest(p){
       const actor=session?.user?.id,epoch=authEpoch;
       if(mode!=='cloud'||!actor||session.user.is_anonymous)throw Error('Sign in to track time.');
