@@ -3450,7 +3450,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       <section class="day-plan" aria-label="ToDo"></section>
       ${schedule}
       ${graph}
-      <div class="od-backup">${button('Business Center backup','backupDialog')}</div>
+      <div class="od-backup">${S.mode==='cloud'&&!S.user?.is_anonymous?'<hub-business-sync></hub-business-sync>':''}${button('Business Center backup','backupDialog')}</div>
     </div></div></div>`;
     const rail=el.querySelector('.ops-tasks'),toggle=rail.querySelector('[data-todo-toggle]');
     rail.append(todoPanel||document.createElement('ops-todo'),document.createElement('ops-desk-lamp'));
@@ -3942,7 +3942,6 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
   function bindSections(el){
     const home=el.querySelector('.business-home'),shell=el.querySelector('.ops-board');
     const rail=el.querySelector('.ops-tasks'),todo=rail.querySelector('[data-todo-toggle]');
-    const sidebar=el.closest('.ops-business-center')?.querySelector(':scope>.ops-main-menu .bc-sidebar-button');
     const key=layoutKey();
     const nodes={...setupPanels(el,home),processing:processingPanel(el),stickies:home.querySelector('.ops-stickies'),activity:home.querySelector('.ops-activity'),
       plan:home.querySelector('.day-plan'),calendar:home.querySelector('.roster'),income:home.querySelector('.rv-card')};
@@ -3976,7 +3975,12 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       order.splice(order.indexOf('calendar')+1,0,'processing');
       moving.forEach(id=>closed.delete(id));
     }
+    // Only a standalone Operations widget keeps its own sidebar setting.
     let showTodo=typeof pref.sidebar==='boolean'?pref.sidebar:null;
+    function setSidebar(open){
+      if(shell._setDirectoryOpen)shell._setDirectoryOpen(open);
+      else showTodo=open;
+    }
     const stack=document.createElement('div'),cards={};
     stack.className='op-stack';
     home.querySelector('.operator-mast').after(stack);
@@ -3997,18 +4001,19 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       if(fold)fold.onclick=()=>{setOpen(id,false);restore.focus({preventScroll:true});};
       restore.onclick=()=>{setOpen(id,true);fold?.focus({preventScroll:true});};
     }
+    const todoOpen=()=>todo.offsetWidth?rail.dataset.expanded==='true':!shell.classList.contains('bc-collapsed');
     const applySidebar=shell._applyDirectory;
     shell._applyDirectory=()=>{
       applySidebar();
-      if(showTodo===null)return;
-      shell.classList.toggle('bc-collapsed',!showTodo);
-      if(sidebar){
-        sidebar.title=showTodo?'Hide sidebar':'Show sidebar';
-        sidebar.setAttribute('aria-label',sidebar.title);
-        sidebar.setAttribute('aria-pressed',String(showTodo));
+      if(!shell._setDirectoryOpen&&showTodo!==null)shell.classList.toggle('bc-collapsed',!showTodo);
+      const toggle=home.querySelector('.op-entry[data-item="todo"] [data-toggle]');
+      if(toggle){
+        const open=todoOpen();
+        toggle.textContent=open?'Collapse':'Expand';
+        toggle.setAttribute('aria-expanded',String(open));
+        toggle.setAttribute('aria-label',toggle.textContent+' Appointments & to-do list');
       }
     };
-    const todoOpen=()=>todo.offsetWidth?rail.dataset.expanded==='true':!shell.classList.contains('bc-collapsed');
     function arrange(save=true){
       order.forEach((id,i)=>{
         const box=cards[id],off=closed.has(id);
@@ -4028,14 +4033,13 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       }
     }
     function setOpen(id,open){
-      if(id==='todo'){if(todo.offsetWidth)mobileTodo=open;else showTodo=open;}
+      if(id==='todo'){if(todo.offsetWidth)mobileTodo=open;else setSidebar(open);}
       else if(open)closed.delete(id);
       else closed.add(id);
       arrange();
     }
     agendaToggle.onclick=()=>{agendaOpen=!agendaOpen;arrange();};
     todo.onclick=()=>setOpen('todo',!todoOpen());
-    if(sidebar)sidebar.onclick=()=>setOpen('todo',!todoOpen());
     arrange(false);
     mountPanels(el,nodes);
     const settings=document.createElement('details');
@@ -4084,10 +4088,11 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         if(b.dataset.shift)return move(id,order.indexOf(id)+Number(b.dataset.shift),`[data-shift="${b.dataset.shift}"]`);
         if(b.hasAttribute('data-toggle')){setOpen(id,!visible(id));rows(id,'[data-toggle]');return;}
         if(b.dataset.all){
-          agendaOpen=showTodo=mobileTodo=b.dataset.all==='open';
-          closed=new Set(showTodo?[]:ids);
+          agendaOpen=mobileTodo=b.dataset.all==='open';
+          setSidebar(agendaOpen);
+          closed=new Set(agendaOpen?[]:ids);
         }else if(b.hasAttribute('data-reset')){
-          order=ids.slice();closed=new Set();agendaOpen=showTodo=true;mobileTodo=false;
+          order=ids.slice();closed=new Set();agendaOpen=true;setSidebar(true);mobileTodo=false;
         }else return;
         arrange();rows();
       };
