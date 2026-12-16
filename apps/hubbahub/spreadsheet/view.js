@@ -128,17 +128,23 @@
       bar.value=sheet.raw(active.r,active.c);
       if(focus) {td.focus({preventScroll:true});td.scrollIntoView({block:'nearest',inline:'nearest'});}
     }
+    let fitX=1,fitY=1;
     function size() {
-      root.style.setProperty('--ss-header-height',sheet.heights[0]+'px');
-      grid.style.width=`calc(var(--ss-index-width) + ${sheet.widths.reduce((a,b)=>a+b,0)}px)`;
-      stage.style.width=(60+sheet.widths.reduce((a,b)=>a+b,0))+'px';
-      grid.querySelectorAll('col').forEach((col,i)=>col.style.width=i?sheet.widths[i-1]+'px':'var(--ss-index-width)');
-      grid.querySelectorAll('tbody tr').forEach((tr,r)=>{tr.style.height=sheet.heights[r]+'px';});
+      const naturalWidth=sheet.widths.reduce((a,b)=>a+b,0),naturalHeight=sheet.heights.reduce((a,b)=>a+b,0);
+      fitX=Math.max(1,(scroller.clientWidth-60)/naturalWidth);
+      fitY=Math.max(1,(scroller.clientHeight-52)/naturalHeight);
+      const widths=sheet.widths.map(v=>v*fitX),heights=sheet.heights.map(v=>v*fitY);
+      root.style.setProperty('--ss-header-height',heights[0]+'px');
+      grid.style.width=widths.reduce((a,b)=>a+b,0)+'px';
+      stage.style.width=(60+widths.reduce((a,b)=>a+b,0))+'px';
+      grid.querySelectorAll('col').forEach((col,i)=>col.style.width=i?widths[i-1]+'px':'var(--ss-index-width)');
+      grid.querySelectorAll('tbody tr').forEach((tr,r)=>{tr.style.height=heights[r]+'px';});
       let labelX=0,labelY=0;
-      grid.querySelectorAll('[data-header="column"]').forEach((th,c)=>{th.style.left=labelX+'px';th.style.width=sheet.widths[c]+'px';labelX+=sheet.widths[c];});
-      grid.querySelectorAll('[data-header="row"]').forEach((th,r)=>{th.style.top=labelY+'px';th.style.height=sheet.heights[r]+'px';labelY+=sheet.heights[r];});
-      grid.querySelectorAll('[data-resize]').forEach(handle=>{ const axis=handle.dataset.resize,index=+handle.dataset.index;handle.setAttribute('aria-valuenow',(axis==='column'?sheet.widths:sheet.heights)[index]); });
+      grid.querySelectorAll('[data-header="column"]').forEach((th,c)=>{th.style.left=labelX+'px';th.style.width=widths[c]+'px';labelX+=widths[c];});
+      grid.querySelectorAll('[data-header="row"]').forEach((th,r)=>{th.style.top=labelY+'px';th.style.height=heights[r]+'px';labelY+=heights[r];});
+      grid.querySelectorAll('[data-resize]').forEach(handle=>{const axis=handle.dataset.resize,index=+handle.dataset.index;handle.setAttribute('aria-valuenow',(axis==='column'?sheet.widths:sheet.heights)[index]);});
     }
+    const fitObserver=new ResizeObserver(()=>{if(root.isConnected)size();});fitObserver.observe(scroller);
     function handle(axis,index) {
       const el=document.createElement('span');el.className='ss-resize ss-resize-'+axis;
       Object.assign(el.dataset,{resize:axis,index});
@@ -280,8 +286,9 @@
       const target=event.target.closest('[data-resize]');if(!target||event.button!==0)return;
       event.preventDefault();event.stopPropagation();commit();target.focus({preventScroll:true});
       const axis=target.dataset.resize,index=+target.dataset.index,start=axis==='column'?event.clientX:event.clientY,original=(axis==='column'?sheet.widths:sheet.heights)[index];
+      const axisSizes=axis==='column'?sheet.widths:sheet.heights,other=axisSizes.reduce((a,b)=>a+b,0)-original,available=(axis==='column'?scroller.clientWidth-60:scroller.clientHeight-52),shown=original*(axis==='column'?fitX:fitY);
       let changed=false;target.setPointerCapture(event.pointerId);
-      const drag=e=>{if(!changed){remember();changed=true;}sheet.resize(axis,index,original+(axis==='column'?e.clientX:e.clientY)-start);size();};
+      const drag=e=>{if(!changed){remember();changed=true;}const desired=Math.max(1,shown+(axis==='column'?e.clientX:e.clientY)-start);const value=other+desired<available&&available>desired?desired*other/(available-desired):desired;sheet.resize(axis,index,value);size();};
       const end=()=>{target.removeEventListener('pointermove',drag);target.removeEventListener('pointerup',end);target.removeEventListener('pointercancel',end);target.removeEventListener('lostpointercapture',end);if(target.hasPointerCapture(event.pointerId))target.releasePointerCapture(event.pointerId);if(changed)save();};
       target.addEventListener('pointermove',drag);target.addEventListener('pointerup',end);target.addEventListener('pointercancel',end);target.addEventListener('lostpointercapture',end);
     });
@@ -294,7 +301,9 @@
       button.addEventListener('keydown',event=>{if(['Enter',' ',axis==='row'?'ArrowDown':'ArrowRight'].includes(event.key)){event.preventDefault();event.stopPropagation();if(dragOriginal)return;grow(axis,1);button.focus();}});
       button.addEventListener('pointerdown',event=>{
         if(event.button!==0)return;event.preventDefault();event.stopPropagation();commit();button.focus({preventScroll:true});
-        const start=axis==='row'?event.clientY:event.clientX,original=sheet,originalActive={...active},snapshot=sheet.snapshot(),length=axis==='row'?sheet.rows:sheet.cols,dimensions=axis==='row'?sheet.heights:sheet.widths;
+        const start=axis==='row'?event.clientY:event.clientX,original=sheet,originalActive={...active},snapshot=sheet.snapshot(),length=axis==='row'?sheet.rows:sheet.cols,dimensions=(axis==='row'?sheet.heights:sheet.widths).map(v=>v*(axis==='row'?fitY:fitX));
+        // Adding an edge preserves the currently visible sizes, so the new edge follows the pointer.
+        snapshot[axis==='row'?'heights':'widths']=dimensions;
         let delta=0,removed=0,added=false,preview=null,finished=false,lastSignature='';dragOriginal=original;
         button.setPointerCapture(event.pointerId);growthPreview.hidden=false;growthPreview.className='ss-growth-preview ss-growth-preview-'+axis;root.classList.add('ss-edge-dragging');
         const drag=e=>{

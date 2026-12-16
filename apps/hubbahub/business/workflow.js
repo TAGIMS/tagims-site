@@ -7,15 +7,27 @@
     let title,tool;
     if(p.status==='active'){
       const item=data.field_items.find(i=>i.project_id===p.id&&i.kind==='punch'&&i.status!=='done');
-      title=item?item.title:p.next_action||'Review project completion';tool='notes';
+      title=item?item.title:'Review work plan and completion';tool='notes';
       return {id:p.id+':'+(item?.id||'active'),projectId:p.id,title,tool,fieldId:item?.id||null,due:item?.due_date||p.next_action_due||null};
     }
-    if(!hasNotes&&!e){title=p.next_action_due?'Capture walkthrough':'Schedule walkthrough';tool=p.next_action_due?'opsNotes':'schedule';}
+    if(!hasNotes&&!e&&!['estimating','review'].includes(p.status)){title=p.next_action_due?'Capture walkthrough':'Schedule walkthrough';tool=p.next_action_due?'opsNotes':'schedule';}
     else if(!e){title='Create estimate';tool='opsEstimate';}
-    else if(e.status==='draft'){title='Continue estimate';tool='opsEstimate';}
-    else if(e.status==='client_ready'){title='Review sending and client approval';tool='opsReview';}
-    else{title='Complete estimate review';tool='opsReview';}
+    else if(e.status==='draft'){const items=(data.estimate_items||[]).filter(i=>i.estimate_id===e.id),ready=e.scope_confirmed&&items.length>0&&items.every(i=>i.description?.trim()&&i.quantity!=null&&Number.isFinite(Number(i.quantity))&&Number(i.quantity)>0&&i.unit_price!=null&&Number.isFinite(Number(i.unit_price))&&Number(i.unit_price)>=0);title=ready?'Submit estimate for review':'Continue estimate';tool=ready?'opsReview':'opsEstimate';}
+    else if(e.status==='client_ready'){title='Review sending and client approval';tool='opsEstimate';}
+    else{title=e.status==='internal_review'?'Record Inspector clearance':e.status==='final_review'?'Complete final review':'Complete estimate review';tool='opsReview';}
     return {id:p.id+':'+tool+':'+(e?.id||''),projectId:p.id,title,tool,due:p.next_action_due||null};
+  }
+// The rail tracks job milestones. Payments and purchases require their own records.
+  const milestones=['Walkthrough','Estimate','Approved','Deposit','Materials','Work','DONE','Close'];
+  const phaseStatus=['walkthrough','estimating','active','active','active','active','active','complete'];
+  function progress(data,p,choice){
+    const stages=milestones,archived=p.status==='archived';
+    let index=0;
+    if(['complete','completed'].includes(p.status))index=7;
+    else if(p.status==='active')index=5;
+    else if(latest(data,p.id)||data.walkthroughs.some(n=>n.project_id===p.id)||['estimating','review'].includes(p.status))index=1;
+    if(Number.isInteger(choice)&&(phaseStatus[choice]===p.status||(choice===1&&p.status==='walkthrough')))index=choice;
+    return {stages,index,percent:Math.round(index/(stages.length-1)*100),label:archived?'Archived':stages[index],archived,next:next(data,p)};
   }
   function tasks(data){return data.projects.map(p=>{const task=next(data,p);return task?{...task,project:p.name,client:data.clients.find(c=>c.id===p.client_id)?.name||'',active:p.status==='active'}:null;}).filter(Boolean).sort((a,b)=>Number(b.active)-Number(a.active)||String(a.due||'9999').localeCompare(String(b.due||'9999'))||a.project.localeCompare(b.project));}
   function duration(notes){
@@ -32,6 +44,6 @@
     if(!parsed)throw Error('Enter a duration such as 1 week, 3 weeks, or 4–5 days.');
     return [clean,'Estimated duration: '+parsed.label].filter(Boolean).join('\n\n');
   }
-  root.OpsWorkflow={latest,next,tasks,duration,withDuration};
+  root.OpsWorkflow={latest,next,progress,milestones,phaseStatus,tasks,duration,withDuration};
   if(typeof module!=='undefined')module.exports=root.OpsWorkflow;
 })(globalThis);

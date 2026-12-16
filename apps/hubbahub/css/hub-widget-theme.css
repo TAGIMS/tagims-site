@@ -26,12 +26,12 @@ body :is(.fd-root,.ops-root,.ops-dialog) input[type=checkbox]:checked{background
 body :is(.fd-root,.ops-root,.ops-dialog) input[type=checkbox]:checked::before{
   content:"";width:11px;height:9px;background:currentColor;clip-path:polygon(0 42%,20% 25%,41% 55%,82% 0,100% 18%,42% 100%);
 }
-body :is(.fd-root,.ops-root,.ops-dialog) :is(button,a[class*="button"],.ops-contact-actions a){
-  background:var(--accent-2,#33445e)!important;color:var(--ops-inactive-text,#fff)!important;border-color:color-mix(in srgb,var(--accent-2) 65%,var(--font-color))!important;
+body :is(.fd-root,.ops-root,.ops-dialog) :is(button,a[class*="button"],.ops-contact-actions a):not(.fd-category-trigger,.fd-totals-toggle,.fd-launch-card,.fd-due-day){
+  background:var(--button-primary,var(--accent))!important;color:var(--button-primary-text,var(--ops-active-text))!important;border-color:color-mix(in srgb,var(--button-primary,var(--accent)) 65%,var(--font-color))!important;
 }
-body :is(.fd-root,.ops-root,.ops-dialog) :is(button,a[class*="button"],.ops-contact-actions a):hover,
+body :is(.fd-root,.ops-root,.ops-dialog) :is(button,a[class*="button"],.ops-contact-actions a):not(.fd-category-trigger,.fd-totals-toggle,.fd-launch-card,.fd-due-day):hover,
 body :is(.fd-root,.ops-root,.ops-dialog) button:is([type=submit],[aria-current],.active){
-  background:var(--accent)!important;color:var(--ops-active-text,#10221f)!important;border-color:var(--accent)!important;
+  background:var(--button-primary,var(--accent))!important;color:var(--button-primary-text,var(--ops-active-text))!important;border-color:var(--button-primary,var(--accent))!important;
 }
 body :is(.fd-root,.ops-root,.ops-dialog) :is(input,textarea,select,button,summary,a):focus-visible{
   outline:2px solid var(--accent);outline-offset:2px;
@@ -47,6 +47,11 @@ body :is(.fd-root,.ops-root,.ops-dialog) :disabled{opacity:.45;cursor:not-allowe
   background:color-mix(in srgb,var(--ops-header-2) var(--widget-header-opacity),transparent);color:var(--ops-header-2-text,#fff);
   padding:14px 16px;min-height:50px;font-weight:700;font-size:18px;
 }
+/* Expanded Bills uses its table header as the section header. The existing
+   section overflow/radius clips it to the same corners as every other section. */
+#fd-bills[open]:has(.fd-bill-table)>summary,.fd-root :is(#fd-materials,#fd-payroll,#fd-checks)[open]>summary{display:none}
+.fd-root .fd-bills-last-header{padding-right:34px;position:relative}
+.fd-root .fd-bills-collapse{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:26px;height:30px;padding:0;border:0;background:transparent;color:inherit;font-size:20px;cursor:pointer}
 .fd-section>summary::-webkit-details-marker,.fd-subsection>summary::-webkit-details-marker{display:none}
 .fd-section>summary::after,.fd-subsection>summary::after{
   content:"+";margin-left:auto;font-size:22px;color:var(--accent);line-height:1;
@@ -137,7 +142,7 @@ body .fd-root .fd-total,body .fd-root .fd-bottom>span:has([data-fd-out]:not([dat
 .fd-root .fd-summary>label:last-child strong{font-size:23px}
 .fd-root .fd-bill-table thead button{font-size:10px;padding:4px;min-height:32px;white-space:nowrap}
 .fd-bills-tools{display:flex;justify-content:flex-end;margin-bottom:12px}
-body .fd-root button.fd-due-day{background:transparent!important;color:var(--font-color)!important;border:0!important;width:100%;font-weight:650;white-space:nowrap;padding:6px 2px}
+body .fd-root button.fd-due-day{box-shadow:none;border-radius:0;background:transparent!important;color:var(--button-ink,var(--accent))!important;border:0!important;width:100%;font-weight:650;white-space:nowrap;padding:6px 2px}
 body .fd-root button.fd-due-day:hover{background:color-mix(in srgb,var(--accent) 20%,transparent)!important}
 .fd-day-picker{border:1px solid var(--accent);border-radius:12px;background:color-mix(in srgb,var(--menu-2,var(--menu)) var(--widget-header-opacity),transparent);color:var(--menu-2-text,var(--font-color));width:300px;max-width:90vw;padding:18px;font-family:var(--hub-font)}
 .fd-day-picker::backdrop{background:#0006}
@@ -179,7 +184,7 @@ body .fd-root .fd-bottom>span:has([data-fd-out=difference]){
 .fd-root .fd-nav a::after{content:"";position:absolute;bottom:4px;left:12px;right:12px;height:3px;border-radius:3px;background:transparent}
 .fd-root .fd-nav a[aria-current]::after{background:var(--accent)}
 .fd-root .fd-nav a:hover::after{background:color-mix(in srgb,var(--accent) 50%,transparent)}
-body .fd-root button.fd-expand-all{grid-column:3;margin:0;padding:0;width:36px;height:36px;min-width:0;position:relative;background:transparent!important;border:0!important;box-shadow:none}
+body .fd-root button.fd-expand-all{display:flex;align-items:center;justify-content:center;gap:5px;grid-column:3;margin:0;padding:0;width:100%;color:var(--menu-2-text,var(--font-color))!important;height:36px;min-width:0;position:relative;background:transparent!important;border:0!important;box-shadow:none}
 .fd-root .fd-section>summary,.fd-root .fd-subsection>summary{position:relative;padding-right:48px}
 .fd-root .fd-section>summary::after,.fd-root .fd-subsection>summary::after,
 .fd-menu-icon::after,.fd-chevron-up::after{
@@ -193,7 +198,7 @@ body .fd-root button.fd-expand-all{grid-column:3;margin:0;padding:0;width:36px;h
  content:"";width:12px;height:2px;border:0;background:color-mix(in srgb,var(--accent) 72%,#fff);transform:translateY(-50%);
 }
 .fd-menu-icon::after{right:12px}
-.fd-root>.fd-nav button.fd-expand-all{position:absolute;right:var(--fd-control-right,56px);top:50%;transform:translateY(-50%)}
+.fd-root>.fd-nav button.fd-expand-all{position:relative;transform:none}.fd-back button{position:relative;min-width:36px;height:36px;padding:0;background:transparent!important;border:0!important;box-shadow:none}.fd-root .fd-expand-all:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .fd-root .fd-section[open]>summary::after,.fd-root .fd-subsection[open]>summary::after{right:22.5px}
 .fd-expand-all[data-expand=false] .fd-menu-icon::after{right:10.5px}
 .fd-back a{position:relative}
@@ -201,7 +206,7 @@ body .fd-root button.fd-expand-all{grid-column:3;margin:0;padding:0;width:36px;h
 .fd-root .fd-dates .fd-undo-bills{margin-left:auto;padding:7px 10px;min-height:32px;font-size:12px}
 .fd-root input.fd-bulk-check:indeterminate{background:var(--accent);border-color:var(--accent)}
 .fd-root input.fd-bulk-check:indeterminate::after{content:"";width:8px;height:2px;border:0;background:var(--ops-active-text);transform:none}
-@container(max-width:650px){.fd-root .fd-nav{grid-template-columns:0 minmax(0,1fr) 36px;gap:3px}.fd-nav-links{justify-content:safe center}.fd-root .fd-nav a{padding:14px 9px}}
+@container(max-width:650px){.fd-root .fd-nav{grid-template-columns:32px minmax(0,1fr) 36px;gap:3px}.fd-nav-links{justify-content:safe center}.fd-root .fd-nav a{padding:14px 9px}}
 /* Input presentations inherit the Hub form palette; stored values stay numeric/ISO. */
 .fd-root input[data-fd-money]{text-align:right;font-variant-numeric:tabular-nums}
 .fd-date-field{display:block;position:relative;min-width:0;width:100%}
@@ -223,6 +228,8 @@ body .fd-root .fd-bill-history button:hover{background:color-mix(in srgb,var(--a
 .fd-root .fd-bill-table .fd-col-day{width:64px}
 .fd-root .fd-bill-table :is(.fd-col-auto,.fd-col-paid,.fd-col-nowOn,.fd-col-lateOn,.fd-col-bridgeOn){width:48px}
 .fd-root .fd-bill-table :is(.fd-col-amount,.fd-col-now,.fd-col-late,.fd-col-bridge){width:110px}
+.fd-root .fd-bill-table :is(.fd-col-vendor,.fd-cell-vendor,.fd-col-now,.fd-cell-now){background-image:linear-gradient(rgb(0 0 0 / 12%),rgb(0 0 0 / 12%))}
+.fd-root .fd-bill-table tbody :is(.fd-cell-vendor,.fd-cell-now){position:relative;box-shadow:inset 1px 0 rgb(255 255 255 / 6%),2px 0 4px rgb(0 0 0 / 14%);z-index:1}
 .fd-root .fd-bill-table .fd-col-delete{width:36px}
 .fd-root .fd-bulk-label{display:flex;align-items:center;justify-content:center;cursor:pointer}
 .fd-root .fd-bulk-label input{margin:0}
@@ -230,7 +237,6 @@ body .fd-root .fd-bill-history button:hover{background:color-mix(in srgb,var(--a
 .fd-root .fd-bill-controls label{display:flex;align-items:center;gap:6px}
 .fd-root .fd-bill-controls select,.fd-root .fd-bill-table select{min-height:34px;border:1px solid var(--form-line);border-radius:5px;background:var(--form-bg,var(--widget-bg));color:var(--font-color);padding:5px}
 .fd-root .fd-bill-table select{width:100%;min-width:0}
-.fd-root .fd-bill-table tfoot :is(th,td){background:color-mix(in srgb,var(--menu-2,var(--menu)) var(--widget-header-opacity),transparent);color:var(--menu-2-text,var(--font-color));border-top:2px solid var(--accent-2);border-radius:0;font-weight:750}
 .fd-root .fd-bill-table tfoot th{text-align:left}
 .fd-root .fd-monthly-total{padding:10px;border:1px solid var(--form-line);border-left:3px solid var(--accent-2);border-radius:5px;background:color-mix(in srgb,var(--accent-2) 18%,transparent);margin-bottom:8px}
 .fd-root .fd-monthly-total small{display:block;margin-top:5px;opacity:.65;font-size:9px}
@@ -264,3 +270,110 @@ body .fd-root .fd-bill-dragging .fd-bill-grab{cursor:grabbing}
 .fd-root .fd-summary>label{margin:0;min-height:42px;padding:10px 12px;border-radius:0;border-left:0;border-right:0;box-shadow:none}
 .fd-root .fd-summary>.fd-monthly-total{border-top:0;border-bottom:1px solid var(--form-line);background:color-mix(in srgb,var(--accent-2) 12%,transparent)}
 body .fd-root .fd-summary>label.fd-selected-total{margin:0;padding:13px 12px;border-top:1px solid var(--form-line);border-bottom:0;border-radius:0;background:color-mix(in srgb,var(--accent) 13%,transparent)}
+
+/* Financial menus and category editor use the Hub menu palette. */
+body .fd-root select option{background:var(--menu-2,var(--menu));color:var(--menu-2-text,var(--font-color))}
+body .fd-root .fd-bill-table select option{background:var(--menu-2,var(--menu));color:var(--menu-2-text,var(--font-color))}
+body .fd-category-editor{background:var(--menu-2,var(--menu));color:var(--menu-2-text,var(--font-color));border:1px solid color-mix(in srgb,var(--font-color) 30%,transparent);font-family:var(--hub-font);box-shadow:0 16px 48px #0005}
+body .fd-category-editor h3{font-size:18px;margin:0 0 18px}
+body .fd-category-editor input{background:color-mix(in srgb,var(--font-color) 6%,transparent);color:inherit;border:1px solid color-mix(in srgb,var(--font-color) 30%,transparent);font:inherit;min-height:40px}
+body .fd-category-editor button{background:var(--accent-2);color:var(--ops-inactive-text);border:1px solid color-mix(in srgb,var(--accent-2) 65%,var(--font-color));border-radius:8px;font:inherit;min-height:34px;padding:8px 11px}
+body .fd-category-editor button:hover{background:var(--accent);color:var(--ops-active-text)}
+body .fd-category-editor footer [data-category-add]{margin-right:auto}
+body .fd-category-editor button[type=submit]{background:var(--menu-2-text,var(--font-color));color:var(--menu-2,var(--menu));border-color:transparent;font-weight:750;min-width:86px;box-shadow:0 3px 12px rgb(0 0 0 / 16%)}
+body .fd-category-editor button[type=submit]:hover{filter:brightness(1.08);transform:translateY(-1px)}
+body .fd-category-editor :is(input,button):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+body .fd-root table :is(td,th):focus{outline:2px solid var(--accent);outline-offset:-2px}
+body .widget .fd-root .fd-bill-table :is(.fd-cell-vendor,.fd-cell-now) input{font-weight:700!important}
+
+.fd-root .fd-expense-total{background:color-mix(in srgb,var(--menu-2) var(--widget-header-opacity),transparent);color:var(--menu-2-text,var(--font-color))}
+.fd-root .fd-expense-total th{text-align:left;padding:12px 9px;font-size:11px;text-transform:uppercase}
+.fd-root .fd-expense-total td>strong{font-size:18px;padding:12px 9px;background:transparent;border-radius:0;box-shadow:none}
+.fd-funding-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
+.fd-funding-summary>div{display:grid;grid-template-columns:1fr auto;gap:5px 14px;border-top:1px solid var(--form-line);padding:14px 0}
+.fd-funding-summary strong{font-size:22px}.fd-funding-summary small{grid-column:1/-1;opacity:.7}
+@container(max-width:650px){.fd-funding-summary{grid-template-columns:1fr}}
+
+.fd-root .fd-payroll-periods{width:100%;min-width:760px;table-layout:fixed}
+.fd-root .fd-crew-table th:first-child{width:55%}.fd-root .fd-crew-table th:last-child{width:70px}
+.fd-root .fd-payroll-periods th:first-child{width:24%}
+.fd-root .fd-payroll-periods td:nth-child(3){text-align:center;font-size:12px}
+.fd-root .fd-payroll-periods th[scope=row]{text-align:left;padding:12px;font-size:13px}
+.fd-root .fd-crew-table td:last-child,.fd-root .fd-payroll-periods td:last-child{text-align:center}
+.fd-root .fd-payroll-period-title{font-size:16px;margin:22px 0 10px}
+.fd-payroll-result{display:flex;align-items:center;justify-content:flex-end;gap:18px;border-top:1px solid var(--form-line);padding:16px 0}
+.fd-payroll-result strong{font-size:26px}
+
+.fd-check-identity{display:block;padding:10px 9px}
+body .fd-category-editor select{display:block;width:100%;margin-top:8px;padding:10px;background:var(--menu-2,var(--menu));color:inherit;border:1px solid var(--form-line);border-radius:6px;font:inherit}
+
+body .widget .fd-root[data-fd-dashboard] table td .fd-date-field input[type=date][data-fd-path]{padding-left:32px!important;padding-right:6px!important}
+.fd-root .fd-pipeline th{white-space:nowrap}
+.fd-root .fd-pipeline th:nth-child(11){width:158px}
+body .fd-root .fd-pipeline td{height:43px;vertical-align:middle}
+body .fd-root button:is(.fd-grab,.fd-bill-grab){display:grid;place-items:center;width:100%;height:42px;min-height:42px;padding:0!important;color:var(--accent)!important;opacity:1}
+body :is(.fd-root,.ops-root) :is(.fd-grab-bar,.fd-bill-grab>span,.ops-four-dots,[data-pipeline-grab]>span){display:block!important;width:13px!important;height:5px!important;min-width:13px;padding:0!important;background:transparent!important;border:0;border-top:1px solid currentColor;border-bottom:1px solid currentColor;box-sizing:border-box;opacity:1!important}
+
+/* Financial dashboard list / widget navigation. */
+.fd-root .fd-view-toggle{grid-column:1;grid-row:1;display:grid;place-items:center;width:32px;height:36px;align-self:center;padding:6px;border:0;background:transparent;box-shadow:none;color:var(--menu-2-text,var(--font-color));cursor:pointer;opacity:.75;transition:opacity .18s,transform .18s}
+.fd-root .fd-view-toggle:hover{opacity:1;transform:scale(1.1)}
+.fd-view-toggle svg{width:20px;height:20px}
+.fd-root .fd-scroll>.fd-section[hidden],.fd-launcher[hidden]{display:none}
+.fd-nav[data-mode="widget"] .fd-nav-links,.fd-nav[data-mode="widget"] .fd-expand-all{display:none}
+.fd-root>.fd-nav[data-mode="widget"]{grid-template-columns:32px minmax(0,1fr);padding:10px 14px 0;gap:10px;background:transparent;border:0;box-shadow:none;align-items:center}
+body .fd-root .fd-nav[data-mode="widget"] .fd-view-toggle{background:transparent!important;border:0!important;box-shadow:none}
+.fd-nav[data-mode="widget"] .fd-launcher{grid-column:2;min-width:0}
+.fd-launcher{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:0}
+.fd-root .fd-launch-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:64px;min-width:0;padding:8px 10px;border:0;border-radius:var(--widget-radius,14px);color:var(--font-color);background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 12%,transparent),color-mix(in srgb,var(--accent-2) 8%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--font-color) 9%,transparent);cursor:pointer;transition:transform .2s ease,box-shadow .2s ease,background .2s ease}
+.fd-launch-icon{display:grid;place-items:center;width:30px;height:30px;color:var(--accent);transition:transform .25s ease,filter .25s ease}
+.fd-launch-icon svg{width:26px;height:26px}
+.fd-launch-card strong{font-size:15px}.fd-launch-card small{display:none}
+.fd-root .fd-launch-card[aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 24%,var(--widget-bg));box-shadow:inset 0 -4px var(--font-color),inset 0 0 0 2px var(--font-color),0 4px 14px rgb(0 0 0 / 16%)}
+.fd-root .fd-launch-card[aria-pressed="true"]::after{content:"✓";position:absolute;top:7px;right:9px;font-size:13px;font-weight:800}
+@media(hover:hover){.fd-root .fd-launch-card:hover{transform:translateY(-4px);background:linear-gradient(145deg,color-mix(in srgb,var(--accent) 22%,transparent),color-mix(in srgb,var(--accent-2) 16%,transparent));box-shadow:0 12px 24px rgb(0 0 0 / 15%),inset 0 0 0 1px color-mix(in srgb,var(--accent) 50%,transparent)}.fd-launch-card:hover .fd-launch-icon{transform:scale(1.12) rotate(-4deg);filter:drop-shadow(0 0 9px color-mix(in srgb,var(--accent) 40%,transparent))}}
+.fd-root .fd-launch-card:active{transform:scale(.97)}
+.fd-root :is(.fd-view-toggle,.fd-launch-card):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@container(max-width:700px){.fd-launcher{grid-template-columns:repeat(5,minmax(76px,1fr));gap:6px;overflow-x:auto;padding:3px}.fd-root .fd-launch-card{min-height:58px;padding:6px}.fd-launch-card strong{font-size:11px}.fd-launch-icon svg{width:22px;height:22px}}
+
+@media(prefers-reduced-motion:reduce){.fd-root .fd-launch-card,.fd-launch-icon,.fd-root .fd-view-toggle{transition:none}.fd-root .fd-launch-card:hover,.fd-launch-card:hover .fd-launch-icon{transform:none}}
+
+.fd-root .fd-bill-table tfoot td{container-type:inline-size;overflow:hidden}
+.fd-root .fd-bill-table tfoot strong{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-root .fd-bill-table tfoot th{overflow-wrap:anywhere}
+
+.fd-unpaid-days{padding:8px}.fd-unpaid-days>summary{cursor:pointer;font-size:12px}.fd-unpaid-days>div{display:grid;gap:6px;padding-top:10px}.fd-unpaid-days label{display:grid;grid-template-columns:minmax(0,1fr) 70px;align-items:center;gap:8px;text-align:left}.fd-unpaid-days label>span{overflow-wrap:anywhere}
+
+.fd-root .fd-payroll-periods th:last-child{width:100px}.fd-root .fd-payroll-periods tfoot strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+body .fd-root :is(#fd-materials,#fd-payroll,#fd-checks)>.fd-section-body{padding:0}
+body .fd-root :is(#fd-materials,#fd-payroll,#fd-checks)>.fd-section-body>.fd-table-scroll{border:0;border-radius:0;margin:0}
+body .fd-root :is(#fd-materials,#fd-payroll,#fd-checks)>.fd-section-body>:is(footer,.fd-hint,.fd-dates,.fd-back){padding:12px;margin:0}
+.fd-table-section-title{text-transform:none;font-weight:700;font-size:13px}
+.fd-root .fd-expense-table{width:100%;min-width:460px}.fd-expense-table th:first-child{width:50%}.fd-expense-table th:nth-child(2){width:27%}.fd-expense-table th:last-child{width:48px}.fd-root .fd-expense-table select{width:100%;min-width:0;background:transparent;color:inherit;border:0;padding:10px;font:inherit}
+.fd-root table tfoot :is(th,td){padding:12px;background:var(--widget-header);font-weight:700;border-radius:0}
+.fd-root table tfoot th{text-align:left;font-size:11px;text-transform:uppercase}
+.fd-root table tfoot strong{display:block;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fd-root .fd-summary .fd-totals-toggle{background:var(--widget-header);padding:12px}
+.fd-root .fd-summary .fd-totals-toggle strong{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.fd-root .fd-pipeline thead th:nth-child(2){width:65px}
+
+.fd-payment{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.fd-payment .fd-pay-link{font-size:12px;font-weight:650;color:inherit;text-decoration:none;border-bottom:1px solid color-mix(in srgb,currentColor 35%,transparent)}
+.fd-root .fd-payment button{font-size:11px;padding:5px 3px;border:0;background:transparent;box-shadow:none}
+.fd-payment-edit{opacity:.65}
+.fd-payment-dialog{width:min(360px,calc(100vw - 40px));padding:22px;border:1px solid var(--widget-border);border-radius:14px;background:var(--menu);color:var(--font-color);box-shadow:0 16px 60px #0005}
+.fd-payment-dialog::backdrop{background:#0007}
+.fd-payment-dialog h3{margin:0;font-size:16px}
+.fd-payment-dialog p{font-size:12px;opacity:.8}
+.fd-payment-dialog input{box-sizing:border-box;width:100%;padding:10px;border:1px solid var(--widget-border);border-radius:7px;background:transparent;color:inherit}
+.fd-payment-dialog footer{display:flex;gap:8px;margin-top:16px}
+.fd-payment-dialog button{padding:8px 12px;border:0;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;cursor:pointer}
+.fd-payment-dialog [data-clear]{margin-right:auto}
+.fd-payment-dialog [type=submit]{background:var(--accent);color:var(--ops-active-text)}
+
+/* Payment links become buttons only after a destination has been saved. */
+body .widget .fd-root .fd-payment button[data-fd-payment]{background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0;cursor:pointer;color:inherit!important}
+body .widget .fd-root .fd-payment button[data-fd-payment]:hover{text-decoration:underline;text-underline-offset:3px}
+body .widget .fd-root .fd-payment .fd-pay-link{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:32px;padding:6px 10px;border:1px solid color-mix(in srgb,var(--button-primary,var(--accent)) 65%,transparent)!important;border-radius:7px;background:color-mix(in srgb,var(--button-primary,var(--accent)) 18%,transparent)!important;color:var(--font-color)!important;font-size:12px;font-weight:700;line-height:1.2;text-decoration:none;cursor:pointer}
+body .widget .fd-root .fd-payment .fd-pay-link:hover{background:color-mix(in srgb,var(--button-primary,var(--accent)) 30%,transparent)!important}

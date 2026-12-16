@@ -1,0 +1,24 @@
+#panel .sound-settings{order:5}
+#panel .sound-settings .accordion-content{padding:18px 22px 22px}
+.sound-master{padding-bottom:18px;border-bottom:1px solid var(--settings-line)}
+.sound-master label{display:flex;justify-content:space-between;align-items:center;font-weight:650;font-size:13px}
+.sound-master output{font-size:12px;font-variant-numeric:tabular-nums;opacity:.75}
+.sound-volume-row{display:flex;gap:14px;align-items:center;margin-top:14px}
+#panel .sound-volume-row input{flex:1;min-width:0;accent-color:var(--button-primary)}
+#panel .sound-volume-row button{min-width:70px;border:0;border-radius:8px;padding:8px 10px;background:var(--button-primary);color:var(--button-primary-text);font:inherit;font-size:12px;font-weight:650}
+.sound-row{display:grid;grid-template-columns:minmax(0,1fr) 32px;gap:8px 14px;align-items:center;padding:15px 0;border-bottom:1px solid var(--settings-line)}
+.sound-info{min-width:0;display:grid;gap:4px}
+.sound-info label{font-size:13px;font-weight:650;cursor:pointer}
+.sound-filename{font-size:11px;opacity:.64;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panel .sound-row input[role=switch]{appearance:none;width:32px;height:19px;margin:0;border:1px solid var(--settings-line);border-radius:20px;background:var(--settings-fill);cursor:pointer;position:relative}
+#panel .sound-row input[role=switch]:before{content:'';position:absolute;width:13px;height:13px;border-radius:50%;background:var(--font-color);left:2px;top:2px;transition:transform .14s}
+#panel .sound-row input[role=switch]:checked{background:var(--button-primary)}
+#panel .sound-row input[role=switch]:checked:before{transform:translateX(13px);background:var(--button-primary-text)}
+.sound-actions{grid-column:1/-1;display:flex;gap:7px}
+#panel .sound-actions button{display:grid;place-items:center;width:32px;height:30px;padding:6px;border:1px solid color-mix(in srgb,var(--button-primary) 50%,transparent);border-radius:7px;background:color-mix(in srgb,var(--button-primary) 17%,transparent);color:var(--font-color);transition:background .14s,transform .14s}
+#panel .sound-actions button:hover:enabled{background:var(--button-primary);color:var(--button-primary-text);transform:translateY(-1px)}
+#panel .sound-actions button:disabled{opacity:.25;cursor:default}
+.sound-actions svg{width:16px;height:16px}
+.sound-status{font-size:12px;line-height:1.5;margin:12px 0 0}.sound-status:empty{display:none}
+.sound-row[aria-busy=true]{opacity:.6;pointer-events:none}
+@media(prefers-reduced-motion:reduce){#panel .sound-actions button,#panel .sound-row input:before{transition:none}}

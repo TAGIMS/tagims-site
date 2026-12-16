@@ -1,0 +1,159 @@
+/* Financial Dashboard is the unchanged reference. These adapters use only the
+   existing Hub theme variables/classes; there is no second color palette. */
+.widget:not([data-content-type="financialdashboard"]):not([data-content-type^="ops"]) {
+  --widget-bg:inherit!important; --widget-gradient:inherit!important;
+  --widget-gradient-angle:inherit!important; --widget-blur:inherit!important;
+  --widget-gloss:inherit!important; --widget-saturation:inherit!important;
+  --widget-bg-opacity:inherit!important; --widget-gradient-opacity:inherit!important;
+  --widget-header:inherit!important; --widget-header-opacity:inherit!important;
+  --widget-border:inherit!important; --widget-border-opacity:inherit!important;
+  --font-color:inherit!important; --accent:inherit!important; --accent-2:inherit!important;
+}
+/* Bound the adapters at embedded financial dashboards as well as top-level ones. */
+
+.ops-root,.home-root,.portal-root,.pp-root,.ops-dialog { color:var(--font-color); font-family:var(--hub-font); font-size:13px; line-height:1.4;
+    --hub-line:color-mix(in srgb,var(--font-color) 30%,transparent);
+    --hub-muted:color-mix(in srgb,var(--font-color) 65%,transparent);
+    --hub-surface:color-mix(in srgb,var(--widget-bg) 8%,transparent);
+    --bc-line:color-mix(in srgb,var(--font-color) 30%,transparent);
+    --bc-card:color-mix(in srgb,var(--widget-bg) 8%,transparent);
+  }
+  /* Same transparent panel / restrained alternating row hierarchy as the FD. */
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-step-body,.ops-project-list-window,.ops-record-detail,.ops-command,.ops-section-content,.home-scroll,.portal-scroll):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; box-shadow:none!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-work-section,.ops-record-accordion,.ops-client-tile,.fd-section,.nf-section,.pp-section):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:color-mix(in srgb,var(--widget-bg) 4%,transparent)!important; border:1px solid color-mix(in srgb,currentColor 12.5%,transparent)!important; border-radius:12px!important; box-shadow:none!important; margin-bottom:16px; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-record-accordion>summary,.ops-project-slot-row,.ops-field-row,.ops-work-item,.pp-row,.portal-timeline>article,.home-schedule>article):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; box-shadow:none!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-project-slot-row:nth-child(even),.ops-field-row:nth-child(even),.pp-row:nth-child(even),.home-schedule>article:nth-child(even)):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:color-mix(in srgb,var(--widget-bg) 8%,transparent)!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.home-hero,.home-stats>article,.home-panel,.pp-next,.ops-project-metrics>div,.nf-kpi,.portal-attention,.portal-decision,.portal-contact):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:color-mix(in srgb,var(--widget-bg) 8%,transparent)!important; border:1px solid var(--form-line,var(--hub-line))!important; border-radius:9px!important; box-shadow:none!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-work-section,.fd-section,.pp-section)>summary:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { position:relative; list-style:none; display:flex; align-items:center; gap:12px; min-height:50px; padding:14px 48px 14px 16px!important; background:color-mix(in srgb,var(--ops-header-2) var(--widget-header-opacity),transparent)!important; color:var(--ops-header-2-text)!important; font-size:18px!important; font-weight:700; border-radius:0!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-work-section,.fd-section,.pp-section)>summary :is(h2,h3):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { margin:0!important; padding:0!important; border:0!important; color:inherit!important; font:inherit!important; letter-spacing:0; text-transform:none; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-work-section,.fd-section,.pp-section)>summary:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *)::before { display:none!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-work-section,.fd-section,.pp-section)>summary:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *)::after { content:""!important; position:absolute!important; top:50%; right:24px; width:9px!important; height:9px!important; min-width:0; border:0!important; border-right:2px solid color-mix(in srgb,var(--accent) 72%,#fff)!important; border-bottom:2px solid color-mix(in srgb,var(--accent) 72%,#fff)!important; background:transparent!important; transform:translateY(-68%) rotate(45deg)!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-work-section,.fd-section,.pp-section)[open]>summary:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *)::after { content:""!important; right:22.5px; width:12px!important; height:2px!important; border:0!important; background:color-mix(in srgb,var(--accent) 72%,#fff)!important; transform:translateY(-50%)!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.fd-section-body,.ops-section-content):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { padding:18px 16px 18px 26px!important; min-width:0; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.fd-subsection-body):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { padding:12px 10px 12px 16px!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.fd-subsection,.ops-work-section .ops-work-section)>summary:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { min-height:46px; padding:12px!important; font-size:16px!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-section-header,.home-header,.portal-owner-header,.pp-header):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; color:var(--font-color)!important; box-shadow:none; }
+  /* Navigation uses the FD menu surface and text tabs, not boxed blue buttons. */
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-main-menu,.pp-nav,.home-nav,.portal-nav,.ops-processing>.ops-steps):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:color-mix(in srgb,var(--menu-2,var(--menu)) var(--widget-header-opacity),transparent)!important; color:var(--menu-2-text,var(--font-color))!important; border:0!important; border-bottom:1px solid var(--form-line)!important; border-radius:0!important; box-shadow:none!important; min-height:44px; padding:0 12px!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-main-menu>.ops-steps,.pp-nav-links,.fd-nav-links):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; border:0!important; display:flex; gap:0!important; align-items:center; flex-wrap:nowrap!important; overflow-x:auto; min-width:0; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-main-menu>.ops-steps>button,.pp-nav-links>button,.fd-nav-links>a,.ops-processing>.ops-steps>button):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { position:relative; display:inline-flex; align-items:center; flex:none; min-height:44px!important; padding:14px 12px!important; border:0!important; border-radius:0!important; box-shadow:none!important; background:transparent!important; color:var(--menu-2-text,var(--font-color))!important; font-size:12px!important; font-weight:650!important; text-decoration:none; white-space:nowrap; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-main-menu>.ops-steps>button,.pp-nav-links>button,.fd-nav-links>a,.ops-processing>.ops-steps>button):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *)::after { content:""; position:absolute; left:12px; right:12px; bottom:4px; height:3px; border-radius:2px; background:var(--accent); opacity:0; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-main-menu>.ops-steps>button,.pp-nav-links>button,.fd-nav-links>a,.ops-processing>.ops-steps>button):is([aria-current],.active,:hover):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *)::after { opacity:1; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.ops-main-menu>.ops-steps>button,.pp-nav-links>button,.fd-nav-links>a,.ops-processing>.ops-steps>button):hover:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; color:var(--menu-2-text,var(--font-color))!important; }
+  /* Common forms, tables and buttons inherit the same live Hub color controls. */
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(button,.home-actions>a,.ops-contact-actions>a):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { font-family:var(--hub-font)!important; font-size:13px; color:var(--ops-inactive-text)!important; background:var(--accent-2)!important; border:1px solid color-mix(in srgb,var(--accent-2) 65%,var(--font-color))!important; border-radius:8px; padding:8px 11px; min-height:34px; text-decoration:none; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(button,.home-actions>a,.ops-contact-actions>a):hover:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:var(--accent)!important; color:var(--ops-active-text)!important; border-color:var(--accent)!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select,textarea):not(:where(table *)):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { font:inherit; color:var(--font-color)!important; background:color-mix(in srgb,var(--widget-bg) 14%,transparent)!important; border:1px solid color-mix(in srgb,var(--font-color) 30%,transparent)!important; border-radius:8px; padding:8px 10px; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) table:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { width:100%; font-size:13px; border-collapse:separate; border-spacing:0; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) th:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { padding:12px 8px!important; background:color-mix(in srgb,var(--menu-2,var(--menu)) var(--widget-header-opacity),transparent)!important; color:var(--menu-2-text,var(--font-color))!important; font-size:11px; font-weight:750; letter-spacing:.035em; text-transform:uppercase; border-bottom:2px solid var(--accent-2); }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) td:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; border-bottom:1px solid color-mix(in srgb,var(--font-color) 18%,transparent); border-right:1px solid color-mix(in srgb,var(--font-color) 9%,transparent); }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) tbody tr:nth-child(even)>td:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:color-mix(in srgb,var(--widget-bg) 8%,transparent)!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) tbody tr:hover>td:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:color-mix(in srgb,var(--accent) 10%,transparent)!important; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(button,input,select,textarea,a,summary):focus-visible:not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { outline:2px solid var(--accent); outline-offset:2px; }
+  body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) button:is([data-project-grab],[data-client-grab],.fd-expand-all,.pp-expand-all):not(.fd-root:not(.home-root):not(.portal-root),.fd-root:not(.home-root):not(.portal-root) *) { background:transparent!important; color:var(--accent)!important; border:0!important; box-shadow:none!important; }
+  @container(max-width:740px) { body .widget :is(.ops-root,.pp-root,.home-root,.portal-root) :is(.fd-section-body,.ops-section-content) { padding:14px 10px 14px 16px!important; } }
+/* Home Base uses flexible remaining height instead of guessed header offsets. */
+.home-base-host .home-root { display:flex; flex-direction:column; }
+.home-root>.home-header,.home-root>.home-nav { flex:none; }
+.home-root>.home-scroll { flex:1; height:auto; min-height:0; padding:14px; }
+.home-root>.home-header { padding:14px 16px; }
+.home-root .home-header h1 { font-size:18px; font-weight:700; letter-spacing:0; }
+.home-root .home-header small { font-size:10px; letter-spacing:.05em; }
+.home-root .home-nav .fd-nav-links { flex:1; justify-content:center; }
+.widget[data-content-type="opsHomeBase"]>.widget-content { inset:40px 0 0!important; padding:0!important; display:block!important; }
+.widget[data-content-type="opsHomeBase"].no-window-header>.widget-content { top:44px!important; }
+
+/* Client navigation stays compact and connected to the main Business menu. */
+body .widget .ops-root[data-ops-type="opsProcessing"].ops-attached-menu { padding:0!important; border:0!important; border-radius:0!important; background:transparent!important; }
+body .widget .ops-business-center>.ops-step-body[data-ops-type="opsProcessing"] { margin-top:0!important; padding-top:0!important; }
+body .widget .ops-root[data-ops-type="opsProcessing"]>.ops-steps { display:flex!important; justify-content:flex-start!important; gap:0!important; width:max-content!important; max-width:100%; margin:0!important; padding:0 12px!important; }
+body .widget .ops-root[data-ops-type="opsProcessing"]>.ops-steps>button { flex:0 0 auto!important; width:auto!important; }
+body .widget .ops-root[data-ops-type="opsProcessing"]>.ops-step-tools { display:none!important; }
+body .widget .ops-root[data-ops-type] details.ops-client-tile.ops-record-accordion:not([data-project-record]) { background:color-mix(in srgb,color-mix(in srgb,var(--widget-bg) 30%,#000) 28%,transparent)!important; border-color:color-mix(in srgb,var(--font-color) 24%,transparent)!important; }
+body .widget .ops-root .ops-client-active { display:inline-flex; align-items:center; gap:5px; flex:none; margin:0 10px; font-size:12px; cursor:pointer; }
+@container(max-width:500px){body .widget .ops-root .ops-client-tile>summary{flex-wrap:wrap}body .widget .ops-root .ops-client-active{margin-left:28px}}
+
+body .widget .ops-root .ops-client-tile>summary>[data-action="clientProcess"]{position:static!important;inset:auto!important;transform:none!important}
+
+/* Guided projects reuse the shared Hub palette and existing record cards. */
+body .widget .ops-root .ops-guided-project>summary { display:grid!important; grid-template-columns:minmax(0,1fr)!important; gap:8px!important; padding:14px 16px!important; }
+body .widget .ops-root .ops-project-flow { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:18px; align-items:center; width:100%; padding-top:8px; border-top:1px solid var(--form-line); }
+.ops-project-stage { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:12px; }
+.ops-project-stage small { opacity:.7; }
+.ops-project-progress { height:6px; overflow:hidden; border-radius:5px; margin:8px 0; background:color-mix(in srgb,var(--font-color) 14%,transparent); }
+.ops-project-progress i { display:block; height:100%; background:var(--accent); border-radius:inherit; }
+.ops-project-flow p { margin:4px 0!important; font-size:12px; }
+body .widget .ops-root .ops-project-flow button { position:static!important; transform:none!important; margin:0!important; }
+.ops-project-next { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; padding:16px; margin:12px 14px; border:1px solid color-mix(in srgb,var(--accent) 40%,transparent); border-radius:10px; background:color-mix(in srgb,var(--widget-bg) 12%,transparent); }
+.ops-project-next strong,.ops-project-next small { display:block; }.ops-project-next small { color:var(--accent); }.ops-project-next strong { font-size:18px; }.ops-project-next p { margin:6px 0 0; }.ops-project-next>div:last-child { display:flex; gap:8px; }
+@container(max-width:550px){body .widget .ops-root .ops-project-flow{grid-template-columns:1fr;gap:8px}.ops-project-stage{flex-wrap:wrap}}
+
+/* One compact Clients heading, view switch and add action. */
+.ops-clients-title{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.ops-client-view-toggle{display:flex;align-items:center;gap:4px}
+body .widget .ops-root[data-ops-type] .ops-heading .ops-client-view-toggle button[data-client-view]{padding:7px 13px;min-height:32px;border:0!important;border-radius:6px;background:transparent!important;color:var(--font-color)!important;font:inherit;cursor:pointer}
+body .widget .ops-root[data-ops-type] .ops-heading .ops-client-view-toggle button[data-client-view][aria-pressed="true"]{background:color-mix(in srgb,var(--accent) 18%,transparent)!important;box-shadow:inset 0 -2px var(--accent);font-weight:700}
+body .widget .ops-root .ops-main-menu>.ops-steps{grid-column:1/-1;justify-content:center;width:100%}
+body .widget .ops-root .ops-guided-project>summary{padding:16px 18px!important}
+body .widget .ops-root .ops-guided-project>summary>strong{font-size:17px!important}
+body .widget .ops-root .ops-guided-project>summary>span{font-size:12px!important;opacity:.72}
+body .widget .ops-root .ops-project-flow{grid-column:1/-1;grid-template-columns:minmax(0,1fr) auto;gap:22px;border-top:0;padding-top:8px}
+.ops-project-milestones{padding:8px 0 16px;min-width:0;width:100%}
+body .widget .ops-root .ops-guided-project .pp-phase-rail span{padding:0;display:block;font-size:10px;opacity:1}
+body .widget .ops-root .ops-guided-project .pp-phase-rail li{background:transparent;padding:0;border:0}
+@container(max-width:550px){body .widget .ops-root .ops-project-flow{grid-template-columns:1fr;gap:8px}.ops-clients-title{gap:10px}body .widget .ops-root .ops-guided-project .pp-phase-rail span{font-size:8px}.ops-project-milestones{padding-bottom:10px}}
+
+/* Table cells are the editable surface: no inset form boxes. Keep checkbox meaning. */
+body .widget :is(.ops-root,.fd-root[data-fd-dashboard]) table :is(td,th):has(input,select,textarea,[contenteditable]){padding:0!important}
+body .widget :is(.ops-root,.fd-root[data-fd-dashboard]) table :is(td,th) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea,[contenteditable]){display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;color:inherit!important;padding:10px 9px!important;min-height:42px;font:inherit}
+body .widget :is(.ops-root,.fd-root[data-fd-dashboard]) table :is(td,th) :is(input,select,textarea,[contenteditable]):focus-visible{outline:2px solid var(--accent)!important;outline-offset:-2px!important;box-shadow:none!important;background:transparent!important}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-controls label{white-space:nowrap;flex:none}
+body .widget .fd-root[data-fd-dashboard] .fd-bill-table .fd-cell-category select{padding:0 9px!important}
+
+.ops-pipeline-project>.pp-row{flex:1;min-width:0;width:100%;margin:0}
+
+body .widget .ops-root .ops-clients-heading{justify-content:flex-start!important;align-items:center;gap:18px}
+
+body .widget .ops-root .ops-clients-heading>.ops-clients-title{flex:0 1 auto;width:auto}
+body .widget .ops-root .ops-clients-heading>[data-action=newClient]{margin:0!important;position:static!important;flex:none}
+
+/* Compact project queue: identity and milestones share the left column. */
+body .widget .ops-root .ops-guided-project>summary{grid-template-columns:minmax(0,1fr) auto!important;gap:8px 20px!important;padding:12px 16px!important}
+body .widget .ops-root .ops-guided-project>summary>strong{grid-area:1/1;font-size:16px!important}
+body .widget .ops-root .ops-guided-project .ops-project-flow{display:contents}
+body .widget .ops-root .ops-guided-project .ops-project-flow>div{grid-area:2/1;min-width:0;width:100%;max-width:780px}
+body .widget .ops-root .ops-guided-project .ops-project-flow>button{grid-area:1/2/3/3;align-self:center;justify-self:end}
+body .widget .ops-root .ops-guided-project .ops-project-milestones{padding:2px 0 0}
+body .widget .ops-root .ops-project-slot-row:has(>.ops-guided-project){align-items:center;margin:6px 0}
+body .widget .ops-root .ops-project-slot-row>.ops-guided-project{margin-bottom:0!important}
+body .widget .ops-root .ops-project-slot-row:has(>.ops-guided-project)>.ops-project-slot{padding:0;align-self:center;position:relative}
+body .widget .ops-root .ops-project-slot-row:has(>.ops-guided-project)>.ops-project-slot>strong{position:absolute;bottom:100%;left:0;right:0;text-align:center}
+@container(max-width:550px){body .widget .ops-root .ops-guided-project>summary{gap:6px 8px!important;padding:10px!important}body .widget .ops-root .ops-guided-project .pp-phase-rail li{gap:5px}body .widget .ops-root .ops-guided-project .ops-project-flow>button{padding:7px!important}}
+
+body .widget .ops-root .ops-project-slot-row>.ops-guided-project{margin:0!important}
+body .widget .ops-root button:is([data-project-grab],[data-client-grab]){width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;flex:0 0 28px!important;display:grid!important;place-items:center;padding:0!important;margin:0!important;touch-action:none;cursor:grab;line-height:1;opacity:.7}
+body .widget .ops-root button:is([data-project-grab],[data-client-grab]) .ops-four-dots{padding:0!important;opacity:1!important}
+
+/* One project card contains its slot and drag control. */
+body .widget .ops-root .ops-project-slot-row:has(>.ops-guided-project){display:block}
+body .widget .ops-root .ops-guided-project>summary:has(.ops-project-slot){grid-template-columns:28px minmax(0,1fr) auto!important}
+body .widget .ops-root .ops-guided-project>summary>.ops-project-slot{grid-area:1/1/3/2;align-self:center;position:relative;padding:0}
+body .widget .ops-root .ops-guided-project>summary>.ops-project-slot>strong{position:absolute;bottom:100%;left:0;right:0;text-align:center}
+body .widget .ops-root .ops-guided-project>summary:has(.ops-project-slot)>strong{grid-area:1/2}
+body .widget .ops-root .ops-guided-project>summary:has(.ops-project-slot) .ops-project-flow>div{grid-area:2/2}
+body .widget .ops-root .ops-guided-project>summary:has(.ops-project-slot) .ops-project-flow>button{grid-area:1/3/3/4}
+body .widget .ops-root .pp-root>.pp-nav{grid-template-columns:auto minmax(0,1fr) 36px!important}
+body .widget .ops-root .pp-root>.pp-nav .pp-nav-links{justify-content:flex-start}
+body .widget .ops-root .pp-root>.pp-nav>[data-action=projectDirectory]{margin-right:12px;white-space:nowrap}
+body .widget .ops-root .pp-root .pp-client-info{text-align:left;max-width:100%;width:100%}
+body .widget .ops-root .pp-root .pp-project-name{font-size:26px;line-height:1.2}
+body .widget .ops-root .pp-root .pp-client-name{font-size:16px}
+body .widget .ops-root .pp-root .pp-header{justify-content:flex-start}
+body .widget .ops-root .pp-root .pp-section>summary{justify-content:flex-start!important;text-align:left}
+.ops-figure-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ops-figure-grid>label{display:grid;gap:7px;min-width:0}
+body .widget .ops-root .ops-project-figures .ops-figure-grid input{width:100%;min-width:0;box-sizing:border-box;min-height:64px;padding:14px!important;border:1px solid var(--form-line)!important;background:color-mix(in srgb,var(--widget-bg) 8%,transparent)!important;border-radius:8px;font-size:21px;font-weight:650;box-shadow:none!important}
+.ops-figure-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:14px}.ops-figure-actions>small{flex:1;min-width:180px}
+.ops-runway{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px;margin-bottom:14px;border-bottom:1px solid var(--form-line)}
+.ops-runway strong,.ops-runway small{display:block}.ops-runway strong{font-size:26px}.ops-runway strong span{font-size:18px;font-weight:400}.ops-runway p{margin:0}
+@container(max-width:650px){.ops-figure-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-runway{flex-wrap:wrap}body .widget .ops-root .pp-root>.pp-nav>[data-action=projectDirectory]{max-width:100px;white-space:normal}}

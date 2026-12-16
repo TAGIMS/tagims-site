@@ -127,3 +127,7 @@
 .ss-root .ss-toolbar-grip{padding:2px;border:0;background:transparent;cursor:grab;touch-action:none;opacity:.55}
 .ss-root .ss-toolbar-grip:active{cursor:grabbing}
 .ss-root .ss-format-toolbar.ss-toolbar-moved{right:auto;transform:none;left:min(var(--ss-toolbar-x),max(4px,calc(100% - 350px)));top:min(var(--ss-toolbar-y),calc(100% - 44px))}
+
+/* Use the whole widget content area; only compact editing grips need an inset. */
+.widget[data-content-type="spreadsheet"]>.widget-content{inset:40px 0 0!important;padding:0!important;border-radius:0!important}
+.widget[data-content-type="spreadsheet"].no-window-header>.widget-content{top:0!important}
