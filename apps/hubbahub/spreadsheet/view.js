@@ -258,13 +258,35 @@
       remember();while(sheet.rows<height)sheet.addRow();while(sheet.cols<width)sheet.addColumn();
       rows.forEach((row,r)=>row.forEach((value,c)=>sheet.set(active.r+r,active.c+c,value)));build();save();select(active.r,active.c);
     });
+    // Touch browsers don't reliably emit dblclick. Only select on release so
+    // a swipe can scroll through the sheet without changing the active cell.
+    let phoneTap=null;
+    grid.addEventListener('pointermove',event=>{
+      if(phoneTap?.id===event.pointerId&&Math.hypot(event.clientX-phoneTap.x,event.clientY-phoneTap.y)>8)phoneTap=null;
+    });
+    grid.addEventListener('pointercancel',()=>{phoneTap=null;});
+    grid.addEventListener('pointerup',event=>{
+      const tap=phoneTap;
+      phoneTap=null;
+      if(!tap||tap.id!==event.pointerId||Math.hypot(event.clientX-tap.x,event.clientY-tap.y)>8)return;
+      const td=tap.cell;
+      if(tap.edit&&td===cells[active.r]?.[active.c])start();
+      else select(+td.dataset.row,+td.dataset.col);
+    });
     // Cell dragging selects a rectangle; headers use native drag/drop for reordering.
     grid.addEventListener('pointerdown',event=>{
+      phoneTap=null;
       if(event.button!==0||event.target.closest('[data-resize],[data-action]')||event.target===editor)return;
       const header=event.target.closest('[data-header]');
       if(header){const axis=header.dataset.header,index=+header.dataset.index;select(axis==='row'?index:active.r,axis==='column'?index:active.c,true,event.shiftKey,axis);return;}
       if(event.target.closest('[data-select-all]')){event.preventDefault();select(active.r,active.c,true,false,'all');return;}
       const td=event.target.closest('[data-row]');if(!td)return;
+      if(event.pointerType==='touch'&&document.body.hasAttribute('data-phone-hub')){
+        if(!event.isPrimary)return;
+        event.preventDefault();
+        phoneTap={id:event.pointerId,x:event.clientX,y:event.clientY,cell:td,edit:document.activeElement===td&&selectionMode==='cell'};
+        return;
+      }
       event.preventDefault();select(+td.dataset.row,+td.dataset.col,true,event.shiftKey);grid.setPointerCapture(event.pointerId);
       const drag=e=>{
         const bounds=scroller.getBoundingClientRect();

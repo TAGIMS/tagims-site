@@ -2,20 +2,24 @@
 // Device-local sound preferences. Audio files live in IndexedDB, never layout storage.
 (() => {
   const key='hub-sound-settings-v1', entries=new Map();
+  // Existing phones inherited the desktop sound default. Keep custom levels
+  // and files, and let a deliberate unmute in Sounds override silent startup.
+  const iphone=/iPhone|iPod/i.test(navigator.userAgent);
+  const isMuted=p=>p.muted===true||(iphone&&!p.phoneSoundChoice);
   let revision=0;
-  let saved={volume:70,muted:false,disabled:[]};
-  try{const s=JSON.parse(localStorage.getItem(key));if(s)saved={volume:Number.isFinite(s.volume)?Math.max(0,Math.min(100,s.volume)):70,muted:s.muted===true,disabled:Array.isArray(s.disabled)?s.disabled:[]};}catch{}
+  let saved={volume:70,muted:iphone,disabled:[]};
+  try{const s=JSON.parse(localStorage.getItem(key));if(s)saved={volume:Number.isFinite(s.volume)?Math.max(0,Math.min(100,s.volume)):70,muted:isMuted(s),disabled:Array.isArray(s.disabled)?s.disabled:[]};}catch{}
   const db=new Promise((resolve,reject)=>{const r=indexedDB.open('hub-sound-files-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});db.catch(()=>{});
   async function storage(mode,action){const database=await db;return new Promise((resolve,reject)=>{const tx=database.transaction('files',mode),r=action(tx.objectStore('files'));tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Audio could not be saved.'));});}
   const emit=()=>window.dispatchEvent(new Event('hub-sound-settings'));
-  function persist(next){revision++;saved=next;emit();try{localStorage.setItem(key,JSON.stringify(next));}catch{}storage('readwrite',s=>s.put(next,'__preferences')).catch(()=>window.dispatchEvent(new Event('hub-sound-save-error')));}
+  function persist(next){revision++;if(iphone)next.phoneSoundChoice=true;saved=next;emit();try{localStorage.setItem(key,JSON.stringify(next));}catch{}storage('readwrite',s=>s.put(next,'__preferences')).catch(()=>window.dispatchEvent(new Event('hub-sound-save-error')));}
   window.HubSoundPreferences={
     entries,get state(){return {...saved,disabled:[...saved.disabled]};},
     get level(){return saved.muted?0:saved.volume/100;},
     enabled(id){return !saved.disabled.includes(id);},
     register(id,a,label){a.dataset.soundId=id;entries.set(id,{id,a,label,original:a.src,name:'Default',url:null});},
     configure(patch){persist({...saved,...patch});},
-    async restore(){try{const prefs=await storage('readonly',s=>s.get('__preferences'));if(!revision&&prefs&&Number.isFinite(prefs.volume)&&Array.isArray(prefs.disabled)){saved={volume:Math.max(0,Math.min(100,prefs.volume)),muted:prefs.muted===true,disabled:prefs.disabled};emit();}}catch{}for(const e of entries.values()){try{const file=await storage('readonly',s=>s.get(e.id));if(file){e.url=URL.createObjectURL(file);e.a.src=e.url;e.name=file.name||'Custom audio';}}catch{}}},
+    async restore(){try{const prefs=await storage('readonly',s=>s.get('__preferences'));if(!revision&&prefs&&Number.isFinite(prefs.volume)&&Array.isArray(prefs.disabled)){saved={volume:Math.max(0,Math.min(100,prefs.volume)),muted:isMuted(prefs),disabled:prefs.disabled};emit();}}catch{}for(const e of entries.values()){try{const file=await storage('readonly',s=>s.get(e.id));if(file){e.url=URL.createObjectURL(file);e.a.src=e.url;e.name=file.name||'Custom audio';}}catch{}}},
     async upload(id,file){if(!file)return;if(file.size>20*1024*1024)throw Error('Choose audio under 20 MB.');if(!file.size)throw Error('This file is empty.');const e=entries.get(id);await HubSounds.validateFile(file);await storage('readwrite',s=>s.put(file,id));HubSounds.stopAll();if(e.url){HubSounds.release(e.url);URL.revokeObjectURL(e.url);}e.url=URL.createObjectURL(file);e.a.src=e.url;e.name=file.name;await HubSounds.load(e.a);emit();},
     async reset(id){const e=entries.get(id);await storage('readwrite',s=>s.delete(id));HubSounds.stopAll();if(e.url){HubSounds.release(e.url);URL.revokeObjectURL(e.url);}e.url=null;e.a.src=e.original;e.name='Default';await HubSounds.load(e.a);emit();}
   };
@@ -65,7 +69,7 @@
   let menuBlocked=false;
   const stop=a=>{a.pause();try{active.get(a)?.stop();}catch{}active.delete(a);};
   const play=a=>{if(!prefs.level||!prefs.enabled(a.dataset.soundId))return Promise.resolve();const buffer=buffers.get(a.src);if(buffer&&context.state==='suspended'&&navigator.userActivation?.isActive)return context.resume().then(()=>play(a));if(buffer&&context.state==='running'){stop(a);const source=context.createBufferSource(),gain=context.createGain();source.buffer=buffer;gain.gain.value=a._baseVolume||a.volume;source.connect(gain).connect(master);active.set(a,source);source.onended=()=>{source.disconnect();gain.disconnect();if(active.get(a)===source)active.delete(a);a.dispatchEvent(new Event('ended'));};source.start();return Promise.resolve();}a.currentTime=0;return a.play();};
-  const unlock=()=>{if(context?.state==='suspended')context.resume().catch(()=>{});};
+  const unlock=()=>{if(prefs.level&&context?.state==='suspended')context.resume().catch(()=>{});};
   document.addEventListener('pointerdown',unlock,{capture:true});document.addEventListener('keydown',unlock,{capture:true});
   function click(){const now=performance.now();if(now-clickAt<65)return;clickAt=now;let i=Math.floor(Math.random()*(lastClick<0?3:2));if(lastClick>=0&&i>=lastClick)i++;lastClick=i;clicks.forEach(stop);play(clicks[i])?.catch(()=>{});}
   const hoverChoices='.widget-library-item,.restore-widget-button,.palette-presets button,.palette-saved-choice,.hub-page-nav [data-page-index],.hub-page-arrow,.page-selector-list [data-hub-page],.page-selector-compact,.fd-launch-card';
@@ -1507,7 +1511,12 @@ const removedWidgetTypes = new Set(['browser','analytics','links','system','laun
      * Defines active Layout Mode for the surrounding section.
      * ------------------------------------------------------------------- */
     // Layout assistance, snapping, and visible guides have independent ownership.
-    let activeLayoutMode = localStorage.getItem('hub-arrangement-mode') || (matchMedia('(pointer: coarse)').matches && innerWidth < 760 ? 'responsive' : 'freeform');
+    // The phone grid is a presentation of the saved workspace. It never
+    // rewrites the sizes, order or coordinates used by larger screens.
+    function phoneDisplay(){
+      return matchMedia('(any-pointer: coarse)').matches && Math.min(screen.width,screen.height)<=600;
+    }
+    let activeLayoutMode = localStorage.getItem('hub-arrangement-mode') || (phoneDisplay() || (matchMedia('(pointer: coarse)').matches && innerWidth < 760) ? 'responsive' : 'freeform');
     let snapToGridEnabled = localStorage.getItem('hub-snap-to-grid') !== 'false';
     let guidelinesEnabled = localStorage.getItem('hub-guidelines') !== 'false';
     /* HUB GUIDE ---------------------------------------------------------
@@ -1783,6 +1792,7 @@ const removedWidgetTypes = new Set(['browser','analytics','links','system','laun
      * Implementation of flow Column Count. Calls and local helpers below belong to this operation.
      * ------------------------------------------------------------------- */
     function flowColumnCount(){
+      if(phoneDisplay())return innerWidth>=680?4:2;
       const {width,gap}=flowMetrics();
       return Math.max(1,Math.min(4,Math.floor((width+gap)/(Math.min(168,HubCanonicalSizing.grid.module)+gap))));
     }
@@ -1792,6 +1802,20 @@ const removedWidgetTypes = new Set(['browser','analytics','links','system','laun
      * ------------------------------------------------------------------- */
     function buildResponsivePackingPlan(widgets,columns){
       const {width:usable,gap}=flowMetrics();
+      if(phoneDisplay()){
+        return widgets.map(widget=>{
+          const type=widget.dataset.contentType;
+          const contract=HubCanonicalSizing.contract(widget),g=durableWidgetGeometry(widget);
+          const icon=contract.allowedStates.includes('icon')&&
+            (g.width===widgetDefaultSizeContract.default.width||g.width<=245||
+             type==='weather'&&g.width>=800||g.height<=220&&['solar','moon'].includes(type));
+          if(icon)return {widget,state:'icon',span:1,height:Math.floor((usable-gap*(columns-1))/columns),promotion:'none'};
+          const short=g.height<=245&&contract.allowedStates.includes('sub-compact');
+          const state=short?'sub-compact':contract.allowedStates.includes('mobile')&&g.height>445?'mobile':'compact';
+          const height=short?222:Math.max(340,Math.min(innerHeight-102,Math.max(406,g.height)));
+          return {widget,state,span:columns,height,promotion:'none'};
+        });
+      }
       /* HUB GUIDE ---------------------------------------------------------
        * STATE / REFERENCES: PLANS
        * Defines plans for the surrounding section.
@@ -2805,6 +2829,11 @@ const removedWidgetTypes = new Set(['browser','analytics','links','system','laun
         return;
       }
       pendingHubLayoutEvaluation=false;
+      document.body.toggleAttribute('data-phone-hub',phoneDisplay());
+      if(phoneDisplay()&&activeLayoutMode==='responsive'){
+        setHubLayoutPolicy('flow','phone',force);
+        return;
+      }
       if(activeLayoutMode === 'freeform'){
         activeHubLayoutPolicy='freeform'; responsiveFlowReason='none';
         document.body.dataset.hubLayout='freeform'; document.body.dataset.hubFlowReason='none';
@@ -3886,6 +3915,14 @@ addEventListener('DOMContentLoaded',()=>HubLayouts.editPages(document.querySelec
         function iconCards(){
           const el=section(page),text=(selector)=>el?.querySelector(selector)?.textContent?.trim()||'';
           const card=(label,value,art='',extra='')=>`<article class="wx-icon-card"><span class="wx-icon-label">${esc(label)}</span>${art?'<div class="wx-icon-art">'+art+'</div>':''}<strong class="wx-icon-value">${esc(value)}</strong>${extra?'<span class="wx-icon-extra">'+esc(extra)+'</span>':''}</article>`;
+          // The overview tile always shows current conditions, even if the
+          // full forecast was scrolled to a different section before closing.
+          if(phoneDisplay()&&widget.dataset.flowState==='icon'){
+            const today=section('today'), read=selector=>today?.querySelector(selector)?.textContent.trim()||'';
+            if(read('.wx-current-temp'))return [card(read('.wx-location'),read('.wx-current-temp'),
+              today.querySelector('.wx-today>.wx-art')?.outerHTML,read('.wx-current-condition')+'\n'+read('.wx-today-range'))];
+            return [card('Weather',read('.wx-empty')||'Loading forecast')];
+          }
           if(el?.querySelector('.wx-empty'))return [card(pages.find(p=>p[0]===page)[1],text('.wx-empty'))];
           if(page==='today')return [card('Pensacola',text('.wx-current-temp'),el.querySelector('.wx-today>.wx-art')?.outerHTML,text('.wx-current-condition')+'\n'+text('.wx-today-range'))];
           if(page==='weather')return Array.from(el.querySelectorAll('.wx-day')).map(day=>card(day.querySelector('span').textContent,day.querySelector('strong').textContent,day.querySelector('.wx-art').outerHTML));
@@ -9149,7 +9186,7 @@ const HubGestures = (() => {
         const visible=currentWidgets().filter(w=>!w.hidden&&!w.inert&&!w.hasAttribute('data-hub-floating-page'));
         const business=visible.find(w=>w.dataset.contentType==='opsCRM');
         const first=business||visible.sort((a,b)=>Number(b.style.getPropertyValue('--widget-z'))-Number(a.style.getPropertyValue('--widget-z')))[0];
-        if(first)setWidgetFocus(first,true,true);
+        if(first&&!(phoneDisplay()&&isResponsiveFlowActive()&&first.dataset.flowState==='icon'))setWidgetFocus(first,true,true);
       });
     }
     function syncDisplayMode(){
@@ -9179,6 +9216,7 @@ const HubGestures = (() => {
       addEventListener('resize',syncDisplayMode);
     }
     function openWidgetScreen(widget){
+      if(phoneDisplay()&&isResponsiveFlowActive()&&widget?.dataset.flowState==='icon'&&!focusedWidget)return;
       if(widget&&!widget.hidden&&(mobileScreen||focusedWidget))setWidgetFocus(widget,true,mobileScreen);
     }
     function setWidgetFocus(widget,focus,automatic=false) {

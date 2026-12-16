@@ -1,0 +1,117 @@
+/* Only phone-sized touch screens render the compact project disclosure. */
+body:has(#ops-account) .widget .ops-root .bc-work.pr-project .jd-overview .jd-stage:has(.job-phone-progress) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 12px 5px !important;
+  gap: 4px;
+  --stage-ink: color-mix(in srgb, var(--bc-primary) 48%, var(--font-color));
+  --stage-track: color-mix(in srgb, var(--font-color) 13%, var(--pr-side));
+
+  & .job-phone-progress {
+    min-width: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 1px solid var(--bc-identity-line) !important;
+    border-radius: 12px !important;
+    background: var(--pr-base) !important;
+    container-type: inline-size;
+    box-shadow: 0 2px 4px #00142208;
+  }
+  & .job-phone-progress > summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    list-style: none;
+    padding: 10px 12px 12px !important;
+    border-radius: inherit !important;
+    background: transparent !important;
+    color: var(--stage-ink) !important;
+    font: 620 13px/1.3 var(--hub-font) !important;
+    font-variant-numeric: tabular-nums;
+    &::-webkit-details-marker { display: none }
+    &::after, &::before { content: none }
+    & strong { font-size: 17px; font-weight: 760; color: var(--font-color); overflow-wrap: anywhere }
+    & svg { width: 18px; height: 18px; stroke-width: 2.2 }
+    &:active { background: var(--bc-selection) !important }
+  }
+  & .job-phone-progress[open] > summary svg { transform: rotate(180deg) }
+  & .job-track {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 4px;
+    & i { flex: 1; height: 7px; border-radius: 8px; background: var(--stage-track) }
+    & i.filled { background: var(--bc-primary) }
+  }
+
+  /* Keep the original phase actions and confirmation dialogs. */
+  & .job-phone-progress .job-milestones {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    @container (min-width: 510px) { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+    gap: 5px;
+    padding: 0 7px 7px !important;
+    & li::before { content: none }
+    & li button[data-phase] {
+      display: flex !important;
+      align-items: center;
+      justify-content: flex-start;
+      min-height: 44px !important;
+      text-align: left !important;
+      padding: 6px !important;
+      gap: 6px;
+      font-size: 13px !important;
+      color: var(--pr-strong) !important;
+      border-radius: 8px !important;
+      background: var(--pr-side) !important;
+      & span { text-decoration: none; white-space: normal; overflow-wrap: anywhere }
+      & i {
+        height: 19px; width: 19px; flex: none; border-width: 1px;
+        font-size: 12px; background: var(--pr-base);
+        box-shadow: none !important; transform: none;
+      }
+    }
+    & li.current button[data-phase] {
+      background: var(--bc-selection) !important;
+      box-shadow: inset 0 0 0 1.5px var(--bc-primary) !important;
+      & i { border-width: 3px !important; box-shadow: 0 0 0 1.5px var(--bc-primary) !important }
+      & span { color: var(--font-color) !important }
+    }
+    & li button[data-phase]:active { background: var(--bc-selection) !important }
+  }
+  & .job-phone-progress :is(summary, button):focus-visible { outline: 2px solid var(--stage-ink); outline-offset: 1px }
+  & button.job-finish {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 10px !important;
+    font-size: 14px !important;
+    gap: 10px;
+    & .job-days {
+      min-width: 38px; height: 35px;
+      padding: 5px 3px 0;
+      border-radius: 6px;
+      box-shadow: inset 0 5px var(--bc-focus);
+      font-size: 18px;
+      &::before, &::after { top: -5px; width: 3px; height: 7px }
+      &::before { left: 5px }
+      &::after { right: 5px }
+    }
+    & span + span {
+      display: flex; flex: 1; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 2px 8px;
+    }
+    & small { color: var(--stage-ink) !important; opacity: 1; font-size: 13px !important; font-weight: 600; margin: 0 }
+  }
+}
+
+/* In the directory, expose the same eight distinct segments at a glance. */
+body:has(#ops-account) .widget .ops-root .jd-shell:has(.job-phone-progress) .jd-directory .jd-status {
+  gap: 6px;
+  font-size: 13px !important;
+  & i {
+    width: 80px;
+    height: 6px;
+    mask-image: repeating-linear-gradient(90deg, #000 0 8px, transparent 8px 10px);
+  }
+}

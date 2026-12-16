@@ -1,0 +1,166 @@
+/* The Hub keeps a widget's compact size class when it enters full screen.
+   Phone controls should follow the visible space, keeping all desktop sizing intact. */
+body[data-phone-hub] {
+  .widget[data-content-type=calendar] .calendar-widget,
+  .widget[data-content-type=notes] .notes-pad-widget { color:var(--font-color) }
+  .widget[data-content-type=notes] .notes-pad::placeholder { color:currentColor; opacity:.65 }
+  .widget[data-content-type=notes] .notes-pad {
+    font-size:16px; line-height:1.6;
+    background:repeating-linear-gradient(transparent 0 calc(1.6em - 1px),color-mix(in srgb,currentColor 10%,transparent) 0 1.6em);
+    background-origin:content-box;
+    background-attachment:local;
+  }
+  .widget[data-content-type=notes] .notes-pad-status { font-size:12px; opacity:.72 }
+
+  .widget[data-content-type=calendar] .calendar-widget * { text-shadow:none }
+  .widget[data-content-type=calendar] .calendar-day.today {
+    color:var(--button-primary-text,var(--ops-active-text));
+    background:var(--button-primary,var(--accent));
+    border-radius:50%;
+  }
+  .widget[data-content-type=calendar].hide-muted .calendar-day.muted { display:grid; visibility:hidden }
+  .widget[data-content-type=calendar].focused > .widget-content,
+  .widget[data-content-type=pageselector].focused > .widget-content {
+    inset:46px 10px max(10px,env(safe-area-inset-bottom))!important;
+  }
+  .widget[data-content-type=calendar].focused .calendar-widget {
+    display:flex; flex-direction:column; justify-content:safe center; gap:18px;
+    padding:14px 8px; overflow-y:auto;
+  }
+  .widget[data-content-type=calendar].focused .calendar-month {
+    height:auto; flex:none; padding:18px 8px;
+    background:color-mix(in srgb,var(--menu) 55%,transparent);
+    border:1px solid color-mix(in srgb,currentColor 10%,transparent); border-radius:20px;
+  }
+  .widget[data-content-type=calendar].focused .calendar-month-name {
+    margin:0 0 16px 10px; font-size:clamp(21px,6vw,28px); font-weight:750; letter-spacing:-.03em;
+  }
+  .widget[data-content-type=calendar].focused .calendar-grid {
+    grid-template-rows:28px repeat(6,clamp(36px,11.4vw,58px)); height:auto; gap:4px 0; place-items:center;
+  }
+  .widget[data-content-type=calendar].focused .calendar-day-name { font-size:13px; opacity:.7 }
+  .widget[data-content-type=calendar].focused .calendar-day {
+    width:clamp(32px,10.6vw,52px); aspect-ratio:1; font-size:clamp(15px,4.3vw,19px);
+  }
+  .widget[data-content-type=calendar].focused .calendar-day.muted { opacity:.45 }
+  .widget[data-content-type=calendar].focused:not(.hide-upcoming) .calendar-agenda {
+    display:block!important; text-align:center; border:0; padding:0; font-size:14px;
+  }
+  .widget[data-content-type=calendar].focused .calendar-connection-note { margin:5px auto; max-width:28ch; line-height:1.65 }
+  .widget[data-content-type=calendar].focused .calendar-connection-note a { color:inherit; font-weight:650; white-space:nowrap }
+  @media (orientation:landscape) {
+    .widget[data-content-type=calendar].focused .calendar-widget { flex-direction:row; align-items:safe center }
+    .widget[data-content-type=calendar].focused .calendar-month { width:65%; padding:8px }
+    .widget[data-content-type=calendar].focused .calendar-month-name { margin-bottom:6px; font-size:18px }
+    .widget[data-content-type=calendar].focused .calendar-grid { grid-template-rows:20px repeat(6,32px); gap:2px }
+    .widget[data-content-type=calendar].focused .calendar-day { width:30px; font-size:16px }
+    .widget[data-content-type=calculator] .calculator-form {
+      grid-template-columns:minmax(0,2fr) minmax(310px,3fr); grid-template-rows:52px auto; min-height:245px;
+    }
+    .widget[data-content-type=calculator] .calculator-form .calculator-keys { grid-row:1/3; grid-column:2; gap:5px }
+  }
+
+  /* Icon tiles open as a whole. Keep small readouts clear of title controls. */
+  &[data-hub-layout=flow] .hub-page > .widget[data-flow-state=icon]:not(.focused) {
+    & .widget-content:has(> :is(.calendar-widget,.performance-widget,.page-selector-widget)) {
+      inset:7px!important; width:auto!important; height:auto!important; padding:0!important;
+    }
+    & .calendar-month-name { font-size:clamp(11px,7cqw,15px)!important; padding-inline:0!important; line-height:1.4 }
+    & .calendar-grid { grid-template-rows:repeat(7,minmax(0,1fr)); gap:0 }
+    & .calendar-day-name { padding:0; opacity:.72; align-self:center }
+    & .calendar-day, & .calendar-day-name { font-size:clamp(10px,6.4cqw,13px)!important; font-weight:600 }
+    & .calendar-day.muted { opacity:.42 }
+    & .calendar-day.today { width:auto; height:100%; aspect-ratio:1; justify-self:center; font-weight:800 }
+    & .performance-widget { grid-template-rows:1fr!important }
+    & .performance-cockpit { grid-template-columns:1fr!important }
+    & :is(.performance-telemetry,.performance-gauge-nav,.page-selector-tools,.page-selector-compact) { display:none!important }
+    & .page-selector-list { display:block }
+    & .page-selector-list button:not([aria-current]) { display:none }
+    & .page-selector-list button[aria-current] {
+      display:flex; flex-direction:column; gap:6px; width:100%; padding:6px;
+      text-align:center; font-weight:700; overflow-wrap:anywhere; box-shadow:none; background:none;
+    }
+    & .page-selector-list button[aria-current] .page-selector-index { font-size:20px }
+    & .page-selector-list button[aria-current] [aria-hidden] { display:none }
+  }
+
+  .widget.focused[data-content-type=pageselector] .page-selector-widget {
+    justify-content:flex-start; padding:14px 8px; gap:14px;
+  }
+  .widget.focused[data-content-type=pageselector] .page-selector-compact { display:none }
+  .widget.focused[data-content-type=pageselector] .page-selector-list { display:grid; grid-auto-rows:max-content }
+  .widget.focused[data-content-type=pageselector] .page-selector-list button { overflow-wrap:anywhere }
+  .widget.focused[data-content-type=pageselector] .page-selector-tools { justify-content:flex-end }
+  .widget.focused[data-content-type=pageselector] :is([data-pages-manage],[data-pages-pin]) {
+    display:block!important; min-height:44px; font-size:14px; flex-shrink:0;
+  }
+  .widget[data-content-type=performance].focused .performance-gauge-nav { width:38px!important; height:44px!important }
+  .widget[data-content-type=performance].focused .performance-telemetry :is(span,.performance-telemetry-scale) {
+    color:var(--font-color); font-size:13px;
+  }
+  .widget[data-content-type=calculator] .calculator-widget { padding:8px 2px }
+  .widget[data-content-type=calculator] .calculator-form { min-height:min(368px,63dvh) }
+  .widget[data-content-type=calculator] .calculator-keys { grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px }
+  .widget[data-content-type=calculator] .calculator-keys button { font-size:22px; border-radius:14px }
+  .widget[data-content-type=calculator] .calculator-keys button[type=submit] { font-weight:800; box-shadow:inset 0 0 0 2px currentColor }
+
+  /* Keep service launchers and local files reachable even in a short tile. */
+  .widget:is([data-content-type=music],[data-content-type=drive],[data-content-type=gmail]):not(.focused) .service-widget {
+    gap:6px; padding:10px; justify-content:safe center;
+  }
+  .widget:is([data-content-type=music],[data-content-type=drive],[data-content-type=gmail]):not(.focused) .service-widget :is(.service-mark,h2) { display:none }
+  .widget:is([data-content-type=music],[data-content-type=drive],[data-content-type=gmail]):not(.focused) .service-widget p {
+    font-size:13px; max-width:100%; line-height:1.35;
+  }
+  .widget[data-content-type=filedrop] .file-drop { overflow-y:auto }
+  .widget[data-content-type=filedrop] .file-drop > * { flex-shrink:0 }
+  .widget[data-content-type=filedrop] .file-drop-list { min-height:80px }
+  .widget[data-content-type=filedrop] :is(.file-drop-add,.file-drop-toolbar a) { padding:12px 10px; font-size:14px }
+  .widget[data-content-type=filedrop]:not(.focused) .file-drop { padding:6px; gap:6px }
+  .widget[data-content-type=filedrop]:not(.focused) .file-drop-zone { display:none }
+  .widget[data-content-type=youtube] .youtube-form button { font-size:13px; min-height:44px }
+  .widget[data-content-type=tagim] .orbe-follow-controls {
+    grid-template-columns:minmax(0,1fr) 70px; height:50px; flex-basis:50px;
+  }
+  .widget[data-content-type=tagim] .orbe-follow-controls :is(button,select) { min-height:42px; max-height:42px; font-size:14px }
+
+  /* Only standalone task widgets. Business Center has its own task rail. */
+  .widget:is([data-content-type=todo],[data-content-type=reminders]) .task-app {
+    padding:12px 8px; gap:12px;
+  }
+  .widget:is([data-content-type=todo],[data-content-type=reminders]) .task-tabs button { min-height:40px; font-size:13px }
+  .widget:is([data-content-type=todo],[data-content-type=reminders]) .task-items { flex-shrink:0 }
+  .widget[data-content-type=reminders] .task-quick-dates { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)) }
+  @media (max-width:355px) {
+    .widget[data-content-type=reminders] .task-quick-dates { grid-template-columns:1fr 1fr }
+  }
+  .widget[data-content-type=reminders] .task-quick-dates button { min-height:42px; padding:7px 3px; font-size:12px }
+  .widget[data-content-type=reminders] .task-date input { min-width:0; flex:1; padding-inline:8px }
+  .widget[data-content-type=gestures] .g-responsiveness label { grid-template-columns:minmax(99px,38%) minmax(0,1fr) 40px; min-height:44px }
+  .widget[data-content-type=gestures] .g-responsiveness input[type=range] { height:36px }
+
+  /* Avoid field zoom on Safari. Contain wide tables in their own scrolling regions. */
+  .widget:is([data-content-type=todo],[data-content-type=reminders],[data-content-type=tagim],[data-content-type=spreadsheet],[data-content-type=financialdashboard])
+    :is(input:not([type=checkbox],[type=range],[type=color]),textarea,select) { font-size:16px!important }
+  .widget[data-content-type=spreadsheet] .ss-root .ss-format-toolbar {
+    position:static; transform:none; align-self:center; max-width:calc(100% - 12px); gap:6px;
+  }
+  .widget[data-content-type=spreadsheet] .ss-root .ss-toolbar-grip { display:none }
+  .widget[data-content-type=spreadsheet] .ss-root .ss-grid { touch-action:manipulation }
+  .widget[data-content-type=spreadsheet] .ss-format-toolbar button { min-height:36px; min-width:32px }
+  .widget[data-content-type=financialdashboard] .fd-root .fd-nav-links { justify-content:flex-start }
+  .widget[data-content-type=financialdashboard] .fd-root[data-fd-dashboard] .fd-bill-table tbody
+    :is(select,input:not([type=checkbox])) { font-size:16px!important; opacity:1 }
+  .widget[data-content-type=financialdashboard] .fd-root[data-fd-dashboard] .fd-bill-table .fd-cell-category select {
+    -webkit-appearance:none; appearance:none; color:var(--font-color);
+    background:transparent; padding:0 20px 0 4px!important;
+  }
+  .widget[data-content-type=financialdashboard] .fd-root .fd-cell-category::after {
+    content:""; position:absolute; right:8px; top:44%; width:5px; height:5px;
+    border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); pointer-events:none;
+  }
+  .widget[data-content-type=financialdashboard] .fd-root .fd-cost-option { grid-template-columns:minmax(0,1fr) minmax(78px,105px) 32px }
+  .widget[data-content-type=financialdashboard] .fd-root .fd-cost-option > span { min-width:0; overflow-wrap:anywhere }
+  .widget[data-content-type=financialdashboard] .fd-root .fd-cost-option :is(input[type=number],input[type=text]) { max-width:100%; min-width:0 }
+  .widget[data-content-type=financialdashboard] .fd-root .fd-cost-option input[type=checkbox] { justify-self:center }
+}

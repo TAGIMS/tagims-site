@@ -212,12 +212,23 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
   function stageRail(p){
     const flow=projectProgress(p);
     const canEdit=S.mode==='demo'||p.owner_id===S.user?.id;
-    return `<ol class="job-milestones" aria-label="Project progress">${flow.stages.map((stage,i)=>{
+    const rail=`<ol class="job-milestones" aria-label="Project progress">${flow.stages.map((stage,i)=>{
       const current=!flow.archived&&i===flow.index,past=!flow.archived&&i<flow.index;
       const action=i===7?'Close project':i===6?'Mark DONE and keep billing open':'Move to '+stage;
       return `<li class="${past?'passed':current?'current':''}"><button type="button" data-action="setMilestone" data-id="${esc(p.id)}" data-phase="${i}"
         title="${current?'Current stage':action}" ${canEdit?'':'disabled'} ${current?'aria-current="step"':''}><i aria-hidden="true">${past?'✓':''}</i><span>${stage}</span></button></li>`;
     }).join('')}</ol>`;
+    // Use the short screen dimension so rotating a phone keeps its controls
+    // and a narrow widget on a tablet or desktop keeps the full rail.
+    if(!matchMedia('(pointer: coarse)').matches||Math.min(screen.width,screen.height)>600)return rail;
+    const count=flow.archived?0:flow.index+1;
+    return `<details class="job-phone-progress">
+      <summary aria-label="Project progress, ${esc(flow.label)}${count?', step '+count+' of '+flow.stages.length:''}">
+        <strong>${esc(flow.label)}</strong><span>${count?'Step '+count+' of '+flow.stages.length:'Project stages'}</span>${glyph('chevron')}
+        <span class="job-track" aria-hidden="true">${flow.stages.map((_,i)=>`<i class="${i<count?'filled':''}"></i>`).join('')}</span>
+      </summary>
+      ${rail}
+    </details>`;
   }
   const movingStages=new Set();
   function setMilestone(id,control){

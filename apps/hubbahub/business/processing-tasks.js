@@ -2509,9 +2509,11 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     try{window.HubSounds?.playCalendar?.(kind);}catch{/* Keep scheduling available without audio. */}
   }
   function syncCalendarSound(){
-    const on=window.HubSoundPreferences?.enabled('calendar')!==false;
+    const muted=window.HubSoundPreferences?.level===0;
+    const on=!muted&&window.HubSoundPreferences?.enabled('calendar')!==false;
     for(const b of document.querySelectorAll('[data-cal-sound]')){
-      b.setAttribute('aria-pressed',String(on));b.title=(on?'Mute':'Enable')+' calendar sounds';
+      b.disabled=muted;
+      b.setAttribute('aria-pressed',String(on));b.title=muted?'Unmute in Settings → Sounds':(on?'Mute':'Enable')+' calendar sounds';
     }
   }
   window.addEventListener('hub-sound-settings',syncCalendarSound);
@@ -3067,7 +3069,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       </svg></button>`;
   }
   function operationsHeader(today,hour,home=false){
-    const name=S.user?.user_metadata?.first_name||((S.mode==='demo'||S.data.projects.some(isOwner))?'Owner':'');
+    const name=S.businessFirstName||((S.mode==='demo'||S.data.projects.some(isOwner))?'Owner':'');
     return `      <header class="operator-mast">${coastScene(today,hour)}
         <span class="mast-portrait"><span class="owner-avatar" role="img" aria-label="Owner"><img src="assets/operator-avatar.webp?v=portrait-hd-1" alt=""><canvas aria-hidden="true"></canvas></span></span>
         <div class="mast-welcome"><div><time class="mast-date" datetime="${today}" aria-label="${esc(format(today,{weekday:'long',month:'long',day:'numeric'}))}"><span>${esc(format(today,{month:'short'}))}</span><b>${+today.slice(-2)}</b></time>
@@ -3572,6 +3574,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         if(off.has('calendar'))off.delete('calendar');else off.add('calendar');
         prefs.configure({disabled:[...off]});syncCalendarSound();calendarCue('pick');
       };
+      syncCalendarSound();
       if(wall.dataset.face==='time'){
         const host=hosts.time,trigger=wall.querySelector('.cal-layer-trigger');
         const grid=wall.querySelector('.cal-month,.cal-hours');
@@ -3882,6 +3885,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       [aria-pressed=true] i{outline:2px solid #39362b;outline-offset:1px}
       nav button:last-child{font-weight:400}
       textarea{display:block;width:100%;box-sizing:border-box;background:transparent;color:inherit;border:0;flex:1;resize:none;min-height:150px;height:150px;padding:7px 18px 15px;font:700 clamp(14.5px,1.35vw,19px)/1.29 "Ink Free","Segoe Print","Bradley Hand","Comic Sans MS",cursive}
+      @media(max-width:600px) and (any-pointer:coarse){textarea{font-size:16px}nav button{min-width:clamp(32px,10vw,40px);height:40px}}
       textarea:focus{outline:2px solid #0003;outline-offset:-3px}
       textarea::placeholder{color:#39332385}
       output{font:14px system-ui}

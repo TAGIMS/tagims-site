@@ -1,0 +1,71 @@
+/* Business Center on narrow phones. Keep larger tablet and desktop layouts intact. */
+@media (max-width:600px) {
+  body:has(#ops-account) {
+    /* WebKit can paint a system-dark picker behind light-theme ink. Keep the
+       native options sheet and give the closed control the workspace colors. */
+    & :is(.widget .ops-root.ops-business-center .ops-root,
+         .widget .ops-root .bc-split .bc-profile .client-sections .client-bills .project-mast,
+         dialog:is(.time-board,.ops-dialog)[open])
+        select:not([multiple],[size]) {
+      appearance:none!important;
+      -webkit-appearance:none!important;
+      background-color:var(--pr-base,var(--paper,#fff))!important;
+      color:var(--font-color,#122334)!important;
+      background-image:linear-gradient(45deg,transparent 50%,currentColor 51%),
+        linear-gradient(135deg,currentColor 49%,transparent 50%)!important;
+      background-size:5px 5px,5px 5px!important;
+      background-position:calc(100% - 15px) 52%,calc(100% - 10px) 52%!important;
+      background-repeat:no-repeat!important;
+      padding-right:30px!important;
+      text-overflow:ellipsis;
+    }
+    & .widget.no-window-header[data-content-type=opsCRM] .ops-root.ops-business-center>.ops-main-menu .ops-steps {
+      & button {min-height:42px!important}
+      /* The end-tab curves otherwise add a horizontal scroll strip. */
+      & button[aria-current]:last-child::after,
+      & button[aria-current]:first-child::before {display:none!important}
+    }
+    /* Preserve pinch zoom, while keeping Safari from zooming on field focus. */
+    & .widget .ops-root.ops-business-center .ops-root {
+      & :is(.bc-directory,.jd-directory) label input[type=search],
+      & .ops-board .estimate-directory select,
+      & [data-doc-editor].estimate-builder .est-form :is(input:not([type=file]),textarea,select),
+      & .bc-split .bc-profile .client-sections .client-bills .project-mast select[data-jump-project],
+      & .ops-board .business-home.bc-work.ov-page .field-calendar .cal-time-slot .tr-filters>select {
+        font-size:16px!important;
+      }
+      & [data-doc-editor].estimate-builder .est-item-fields {
+        gap:10px 6px;
+        & label {margin-block:0!important}
+        & output {grid-column:1/-1;padding-block:4px;justify-self:end}
+      }
+      & :is(.bc-title,.jd-title) button,
+      & .bc-directory .bc-row button.bc-edit-contact {min-height:42px!important;min-width:42px!important}
+      & .bc-split .bc-profile .client-sections .bc-identity {
+        & .bc-contact-link {min-height:40px;overflow-wrap:anywhere}
+        & .bc-more summary {min-height:40px;min-width:40px}
+        & .client-card-footer .bc-client-actions {gap:6px}
+        & .client-card-footer .bc-client-actions button {
+          min-height:40px!important;min-width:44px!important;padding-inline:8px!important;
+        }
+      }
+      /* A touch can leave the hovered card selected until the next tap. */
+      & .bc-split .bc-profile .client-sections .client-bills .client-bill button.client-project-top:is(:hover,:focus-visible) {
+        background:radial-gradient(ellipse 53% 140% at 69% 110%,var(--drawing-spot),transparent),
+          linear-gradient(111deg,var(--drawing-deep),var(--drawing-mid) 69%,var(--drawing-deep))!important;
+      }
+      & .ops-board .bc-work.ov-page.business-home {
+        & .quick-directory .quick-list {height:auto;max-height:clamp(156px,31dvh,285px)}
+        & .field-calendar .cal-header :is(.cal-switch,.cal-mode,.cal-nav) button {min-height:40px!important}
+      }
+    }
+    & dialog.ops-dialog.bc-client-editor[open] form .od-pair:has([name=zip]) {
+      grid-template-columns:1fr 1.3fr!important;
+    }
+    & dialog.ops-dialog[open] [data-new-project-client-toggle] {margin-block:8px!important;min-height:42px}
+    & dialog.ops-dialog.purchase-editor[open] {
+      & #purchase-options input[data-find-project] {font-size:16px!important}
+      & header button {width:clamp(32px,10.6vw,44px)!important;height:42px!important}
+    }
+  }
+}

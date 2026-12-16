@@ -148,7 +148,7 @@ function download(rows,now,periodName,summary,workerSlot){
       const done=group.filter(r=>r.end),open=group.filter(r=>!r.end);
       return [periodName,group[0].name,new Set(done.map(workDate)).size,dayCount(done),done.length,
         +(done.reduce((ms,r)=>ms+r.breakMs,0)/60000).toFixed(2),hours(sum(done,now)),open.length,hours(sum(open,now)),
-        done.some(r=>r.rate!=null)?(totalWages(done)/100).toFixed(2):'',done.filter(r=>r.rate==null&&workerSlot(r.name)!=='owner').length];
+        done.some(r=>r.rate!=null)?(totalWages(done)/100).toFixed(2):'',done.filter(r=>r.rate==null&&workerSlot(r.name,r.member)!=='owner').length];
     })]:[['Work date','Crew member','Project','Start','Finish date','Finish','Unpaid break (min)','Net hours','Status','Notes','Pay basis','Rate ($)','Estimated pay ($)'],
     ...rows.map(r=>[workDate(r),r.name,r.projectName,...(r.workDay?['','','','','']:[hm(r.start),r.end?dateOf(r.end):'',r.end?hm(r.end):'',
       +(paused(r,now)/60000).toFixed(2),hours(net(r,now))]),r.end?'Complete':r.paused?'On break':'Working',r.notes,
@@ -191,11 +191,26 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
   };
   const memberOptions=(value,list=roster)=>list.map(m=>option(m.key,m.name,value)).join('');
   const jobOptions=(value,list=projects)=>list.map(j=>option(j.id,j.name,value)).join('');
-  // Resolve the roster inside this account. A clean live workspace has no sample employees.
-  const profile=S.user?.user_metadata;
-  const ownerLabel=String(profile?.first_name||profile?.full_name||profile?.name||'Owner').trim().split(/\s+/)[0]||'Owner';
+  // Only the signed-in operator's own keys are aliases. A portal employee
+  // with the same first name has a separate identity and remains payable.
+  let ownerLabel='Owner',ownerKey=crewOnly?null:workerKey(ownerLabel);
+  function accountTime(data){
+    if(!shared||crewOnly)return data;
+    const profile=S.user?.user_metadata;
+    const ownLogin=k=>k===S.user?.id||k==='u:'+S.user?.id;
+    const login=data.members.find(m=>ownLogin(m.key));
+    ownerLabel=String(S.businessFirstName||profile?.first_name||profile?.full_name||profile?.name||login?.name||'Owner').trim().split(/\s+/)[0]||'Owner';
+    const named=workerKey(ownerLabel);
+    ownerKey=login?.key||named;
+    const own=k=>k==='n:owner'||k===named||ownLogin(k);
+    // Normalize the read model only. Every original shift keeps its ID,
+    // revision and timestamps, including when opened for editing.
+    return {...data,
+      members:data.members.map(m=>own(m.key)?{...m,key:ownerKey,name:ownerLabel}:m),
+      rows:data.rows.map(r=>own(r.member)?{...r,member:ownerKey,name:ownerLabel}:r)};
+  }
   const slots=new Map();
-  const workerSlot=name=>slots.get(workerKey(name))||'';
+  const workerSlot=(name,key)=>key===ownerKey?'owner':slots.get(workerKey(name))||'';
   function prepare(){
     db.rows.sort((a,b)=>b.start-a.start);
     const people=new Map(db.members.map(m=>[m.key,m])),jobs=new Map(db.projects.map(j=>[j.id,j]));
@@ -215,14 +230,10 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
       if(![...people.values()].some(m=>workerKey(m.name)===workerKey(name)))people.set(workerKey(name),{key:workerKey(name),name});
     };
     slots.clear();
-    if(!crewOnly){
-      const owner=[...people.values()].find(m=>m.key===S.user?.id||m.key==='u:'+S.user?.id);
-      const label=owner?.name||ownerLabel;
-      slots.set(workerKey(label),'owner');
-      add(label);
-    }
+    if(!crewOnly&&!people.has(ownerKey))people.set(ownerKey,{key:ownerKey,name:ownerLabel});
     if(!locked)for(const name of configured)add(name);
-    const members=configured.length?configured:db.members.map(m=>m.name);
+    const portal=db.members.filter(m=>m.key!==ownerKey);
+    const members=configured.length?configured:(portal.length?portal:[...people.values()].filter(m=>m.key!==ownerKey)).map(m=>m.name);
     let next=0;
     for(const name of members){
       const key=workerKey(name);
@@ -230,17 +241,23 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
       slots.set(key,next++?'second':'first');
     }
     const order=['owner','first','second',''];
-    roster=[...people.values()].map(m=>({...m,slot:workerSlot(m.name)}))
+    roster=[...people.values()].map(m=>({...m,slot:workerSlot(m.name,m.key)}))
       .sort((a,b)=>order.indexOf(a.slot)-order.indexOf(b.slot)||a.name.localeCompare(b.name));
     // Prefer the active portal key over a matching historical name for new entries.
     const byName=new Map();
+    const group=m=>m.key===ownerKey?'owner':workerKey(m.name);
     for(const m of roster){
-      const k=workerKey(m.name);
+      const k=group(m);
       const old=byName.get(k);
       if(!old||db.members.some(a=>a.key===m.key))byName.set(k,m);
     }
     faces=[...byName.values()];
-    aliases=new Map(roster.map(m=>[m.key,byName.get(workerKey(m.name)).key]));
+    aliases=new Map(roster.map(m=>[m.key,byName.get(group(m)).key]));
+    if(!crewOnly){
+      aliases.set('n:owner',ownerKey);
+      aliases.set(workerKey(ownerLabel),ownerKey);
+      if(state.member==='n:owner')state.member=ownerKey;
+    }
     if(!chosen){
       const prior=state.priorPeople?.map(k=>aliases.get(k)).filter(Boolean);
       chosen=new Set(prior?.length?prior:faces.filter(m=>m.slot).map(m=>m.key));
@@ -287,8 +304,9 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
     reading=!writing;busy=writing;
     if(writing)el.setAttribute('aria-busy','true');
     try{
-      const data=shared?await S.timeRequest(p):navigator.locks?await navigator.locks.request(demoKey,()=>demo(p)):demo(p);
+      const result=shared?await S.timeRequest(p):navigator.locks?await navigator.locks.request(demoKey,()=>demo(p)):demo(p);
       if(ticket!==sequence||!valid())return false;
+      const data=accountTime(result);
       const changed=!db||JSON.stringify([db.rows,db.members,db.projects])!==JSON.stringify([data.rows,data.members,data.projects]);
       db=data;offset=shared?db.now-Date.now():0;lastSync=Date.now();
       prepare();
@@ -395,7 +413,7 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
     const editIcon=icon('M4 20l1-5L17 3l4 4-12 12zM14 6l4 4');
     const inCalendar=state.range!=='day'&&state.view==='calendar'&&!state.filterDay&&!state.calendar;
     const memberColor=new Map(roster.map(({key})=>[key,faces.findIndex(m=>m.key===aliases.get(key))%6]));
-    const missing=done.filter(r=>workerSlot(r.name)!=='owner'&&r.rate==null).length;
+    const missing=done.filter(r=>workerSlot(r.name,r.member)!=='owner'&&r.rate==null).length;
     const pay=done.some(r=>r.rate!=null)?money(totalWages(done)):'';
     const groupHours=byPerson(done).map(group=>`<span ${inCalendar?'data-crew-color="'+memberColor.get(group[0].member)+'"':''}>${esc(group[0].name)} <b>${timeTotal(group,t,true)}</b></span>`).join('');
     const entry=r=>{
@@ -514,7 +532,7 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
     dlg.onsubmit=e=>{
       e.preventDefault();
       const name=dlg.querySelector('input').value.trim();if(!name)return;
-      const match=roster.find(m=>m.name.trim().toLowerCase()===name.toLowerCase());
+      const match=roster.find(m=>m.key===aliases.get(workerKey(name))||workerKey(m.name)===workerKey(name));
       if(!match)names.push(name);
       state.member=match?.key||workerKey(name);prepare();dlg.close();
     };
@@ -664,6 +682,7 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
       e.preventDefault();if(saving||busy||!valid())return;
       const p=values(),list=people(),name=f.person?.value.trim();
       if(name){
+        if(workerKey(name)==='n:owner')return error('Use the portrait for '+ownerLabel+' instead.');
         if(faces.some(m=>workerKey(m.name)===workerKey(name)))return error('Use the portrait for '+name+' instead.');
         list.push({key:workerKey(name),name});
       }
