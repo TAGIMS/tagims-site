@@ -81,54 +81,99 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
     try{localStorage.setItem(figuresKey(),JSON.stringify(all));}
     catch{status('Could not save payment adjustments. Check browser storage.',true);}
   });
-  // A check date is a forecast, independent of the job's finish date and timesheet.
-  const pendingCheck=r=>
-    !/^(?:paid|received|cleared|deposited|cancell?ed|void(?:ed)?|complete[d]?|cashed|settled)\b/i.test(String(r.status||'').trim())&&
-    (r.amount==null||r.amount===''||Number(r.amount)>0);
-  const pendingChecks=id=>(window.GetHubProjectChecks?.(id)||[]).filter(pendingCheck);
-  function projectCheckDate(id){
-    const key=figuresKey(),job=S.data.projects.find(p=>p.id===id);
-    const canEdit=()=>key===figuresKey()&&S.data.projects.some(p=>p.id===id&&
-      (S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id));
-    if(!job||!canEdit())throw Error('Reopen this project.');
-    const initial=totals(id).nextCheckDate,checks=pendingChecks(id);
-    const options=checks.map((r,i)=>{
-      const label=[r.milestone||'Check '+(i+1),Number(r.amount)>0?money(Math.round(Number(r.amount)*100)):''].filter(Boolean).join(' · ');
-      return '<option value="'+i+'">'+(i+1)+'. '+esc(label)+'</option>';
-    }).join('');
-    const which=checks.length>1?'<label>Check<select name="check" required><option value="">Choose a check</option>'+options+'</select></label>':
-      checks.length?'<span>'+esc([checks[0].milestone,Number(checks[0].amount)>0?money(Math.round(Number(checks[0].amount)*100)):''].filter(Boolean).join(' · '))+'</span>':'';
-    const message=checks.length?'This updates the linked check in Financial Dashboard.':
-      initial?'Clear the date to use the next scheduled check or invoice due date.':'This estimate won’t create a payment or change an invoice due date.';
-    const modal=dialog('Estimated check date','<strong>'+esc(job.name)+'</strong>'+which+
-      input('date','Next check date',checks.length?'':initial,'date',checks.length>0||!initial)+'<small>'+message+'</small>',f=>{
-      if(!canEdit()||totals(id).nextCheckDate!==initial||JSON.stringify(checks)!==JSON.stringify(pendingChecks(id)))
-        throw Error('The project or its checks changed. Reopen the date editor.');
-      const date=f.date;
-      if(date&&(!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date))
-        throw Error('Choose a valid date.');
-      if(checks.length){
-        const target=checks[Number(f.check||0)];
-        if(!target||target.date||!date||typeof FD==='undefined'||document.querySelector('.fd-root[inert]'))
-          throw Error('Reopen the project after the checks finish loading.');
-        const rows=FD.data.pipeline;
-        const selected=rows.filter(r=>r.project_id===id&&pendingCheck(r))[Number(f.check||0)];
-        const index=rows.indexOf(selected);
-        if(index<0||JSON.stringify(selected)!==JSON.stringify(target))throw Error('This check has changed. Reopen the project.');
-        rows[index].date=date;
-        FD.save();
-        document.querySelectorAll('[data-fd-path="pipeline.'+index+'.date"]').forEach(el=>el.value=date);
-        FD.refresh();
-      }else{
-        // Do not add a new Dashboard row just to remember a date. A pipeline
-        // row also enrolls a project in the dashboard's payroll calculations.
-        const all=JSON.parse(localStorage.getItem(key)||'{}');
-        const m=all[id]??={};
-        if(date)m.nextCheckDate=date;else delete m.nextCheckDate;
-        localStorage.setItem(key,JSON.stringify(all));
+  // Keep check annotations with this owner's project figures. Reading an
+  // estimate must never enroll a job in payroll or create a second cash forecast.
+  const validDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  const checkName=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  const checkCents=r=>Math.round(Number(r.amount)*100);
+  const pendingCheck=r=>!/^(?:paid|received|cleared|deposited|cancell?ed|void(?:ed)?|complete[d]?|cashed|settled)\b/i.test(String(r.status||'').trim());
+  function projectChecks(id,t=totals(id)){
+    if(window.HubOutstanding?.()==null||!window.HubDocuments?.projectSchedule)return [];
+    const prefs=figures()[id]?.checks||{};
+    const planned=HubDocuments.projectSchedule(id).filter(r=>Number.isSafeInteger(r.amount)&&r.amount>0)
+      .map(r=>({...r,paid:Math.min(r.amount,Math.max(0,r.paid||0))}));
+    const linked=(window.GetHubProjectChecks?.(id)||[]).map((r,index)=>({index,r}))
+      .filter(({r})=>!/^\s*(?:cancell?ed|void(?:ed)?)\b/i.test(r.status||''));
+    const keyFor=({r,index})=>'dashboard:'+(r.id||r.checkId||[index,checkName(r.milestone),checkCents(r)].join(':'));
+    const plannedTotal=planned.reduce((sum,c)=>sum+c.amount,0);
+    // Assign only money not already backed by a receipt (older ledger entries
+    // or an owner's adjustment). An unallocated amount never becomes a new receipt.
+    let extra=Math.max(0,t.received-planned.reduce((sum,c)=>sum+c.paid,0));
+    for(const c of planned){
+      const applied=Math.min(extra,c.amount-c.paid);
+      if(applied){c.applied=applied;c.paid+=applied;extra-=applied;}
+    }
+    if(extra)planned.push({key:'previous',label:'Previously received',amount:extra,paid:extra,applied:extra});
+    // Link existing forecast rows once, only where there is an unambiguous match.
+    const used=new Set();
+    for(const c of planned){
+      if(c.key==='previous')continue;
+      const candidates=linked.filter(({r})=>!used.has(r)&&(!r.scheduleKey||r.scheduleKey===c.key));
+      const named=candidates.filter(({r})=>r.scheduleKey===c.key||
+        (checkName(r.milestone)&&checkName(r.milestone)===checkName(c.label)&&
+        (!checkCents(r)||[c.amount,c.amount-c.paid].includes(checkCents(r)))));
+      const bySum=candidates.filter(({r})=>!r.milestone&&checkCents(r)===c.amount);
+      const match=candidates.find(item=>keyFor(item)===c.key)||
+        (named.length===1&&planned.filter(x=>checkName(x.label)===checkName(c.label)).length===1?named[0]:
+        bySum.length===1&&planned.filter(x=>x.amount===c.amount).length===1?bySum[0]:null);
+      if(match){c.link=match;used.add(match.r);}
+    }
+    let left=t.total==null?null:Math.max(0,t.total-plannedTotal-extra);
+    if(!planned.some(c=>c.estimateId)){
+      for(const item of linked){
+        const {r}=item,amount=checkCents(r);
+        if(used.has(r)||!pendingCheck(r)||!Number.isSafeInteger(amount)||amount<=0||(left!=null&&amount>left))continue;
+        planned.push({key:keyFor(item),label:r.milestone||'Expected check',amount,paid:0,link:item});
+        if(left!=null)left-=amount;
       }
-    },'Save date');
-    modal.classList.add('project-check-date');
+    }
+    if(left>0){
+      const rest=planned.find(c=>c.key==='remainder');
+      if(rest)rest.amount+=left;
+      else planned.push({key:'remainder',label:planned.length?'Remaining payment':'Project payment',amount:left,paid:0});
+    }
+    const first=planned.find(c=>c.paid<c.amount);
+    for(const c of planned){
+      const pref=prefs[c.key]||{},linkedRow=c.link?.r;
+      c.open=c.amount-c.paid;
+      c.proof=JSON.stringify([c.amount,c.evidence||'',c.applied||0]);
+      const deposited=pref.proof===c.proof?pref.status==='deposited':
+        /^(deposited|cleared|cashed)\b/i.test(linkedRow?.status||'');
+      const requested=c.requested||/^requested\b/i.test(linkedRow?.status||'');
+      c.state=!c.open?(deposited?'deposited':'received'):
+        pref.status==='requested'||(requested&&pref.status!=='scheduled')?'requested':'scheduled';
+      const dates=[linkedRow?.date,pref.date,c===first&&!linkedRow?t.nextCheckDate:'',c.due];
+      c.date=dates.find(validDate)||'';
+      if(pref.date===''&&!linkedRow?.date)c.date='';
+    }
+    return planned;
+  }
+  function updateCheck(id,check,field,value){
+    const key=figuresKey(),p=S.data.projects.find(p=>p.id===id);
+    if(!p||!(S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id))throw Error('Reopen this project.');
+    if(field==='date'){
+      if(value&&!validDate(value))throw Error('Choose a valid date.');
+    }else if(field!=='status'||!(check.open?['scheduled','requested']:['received','deposited']).includes(value)){
+      throw Error('Record the payment first.');
+    }
+    const all=JSON.parse(localStorage.getItem(key)||'{}'),m=all[id]??={};
+    const checks=m.checks??={},pref=checks[check.key]??={};
+    let row,index;
+    if(check.link){
+      if(typeof FD==='undefined'||document.querySelector('.fd-root[inert]'))throw Error('Wait for the Dashboard to finish loading.');
+      row=FD.data.pipeline.filter(r=>r.project_id===id)[check.link.index];
+      if(!row||JSON.stringify(row)!==JSON.stringify(check.link.r))throw Error('The linked check changed. Reopen the project.');
+      index=FD.data.pipeline.indexOf(row);
+    }
+    pref[field]=value;
+    if(field==='status')pref.proof=check.proof;
+    localStorage.setItem(key,JSON.stringify(all));
+    if(row&&!(field==='status'&&check.open&&!pendingCheck(row))){
+      row[field]=field==='date'?value:value[0].toUpperCase()+value.slice(1);
+      FD.save();
+      document.querySelectorAll('[data-fd-path="pipeline.'+index+'.'+field+'"]').forEach(el=>el.value=row[field]);
+      FD.refresh();
+    }
   }
 
 
@@ -330,5 +375,5 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
   const cancel=()=>{document.querySelectorAll('.ops-drop-target').forEach(e=>e.classList.remove('ops-drop-target'));dragging=null;};
   document.addEventListener('pointermove',e=>{if(!dragging||e.pointerId!==dragging.pointer)return;e.preventDefault();e.stopPropagation();const row=document.elementFromPoint(e.clientX,e.clientY)?.closest('.ops-project-slot-row[data-queue-project]');document.querySelectorAll('.ops-drop-target').forEach(e=>e.classList.remove('ops-drop-target'));dragging.to=row?.closest('.ops-root')===dragging.root?row.dataset.queueProject:null;if(dragging.to)row.classList.add('ops-drop-target');let scroll=dragging.root.querySelector('.jd-list')||dragging.root;while(scroll.parentElement&&getComputedStyle(scroll).overflowY==='visible')scroll=scroll.parentElement;const box=scroll.getBoundingClientRect();if(e.clientY>box.bottom-40)scroll.scrollTop+=18;if(e.clientY<box.top+40)scroll.scrollTop-=18;},{capture:true,passive:false});
   document.addEventListener('pointerup',e=>{if(!dragging||e.pointerId!==dragging.pointer)return;e.preventDefault();e.stopPropagation();const d=dragging;cancel();if(d.to)move(d.id,0,d.to);},true);document.addEventListener('pointercancel',cancel);document.addEventListener('keydown',e=>{if(e.key==='Escape')cancel();});
-  return {pendingChecks,setSchedule,savePlan,ordered,metrics,saveFigure,timeline,details,render,renderPayments,totals,orderCards,actions:{projectCheckDate,budget:edit,payment,newChange,billChange,approveChange:id=>decide(id,'approved'),closeChange:id=>decide(id,'closed')}};
+  return {projectChecks,updateCheck,setSchedule,savePlan,ordered,metrics,saveFigure,timeline,details,render,renderPayments,totals,orderCards,actions:{budget:edit,payment,newChange,billChange,approveChange:id=>decide(id,'approved'),closeChange:id=>decide(id,'closed')}};
 };
