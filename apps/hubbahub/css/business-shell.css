@@ -104,6 +104,11 @@ body .widget .ops-business-center .ops-client-tile>summary [data-action=deleteCl
 
 }
 
+/* A total changing width must not make the grid measure the entire Operations board. */
+.widget-content:has(> .ops-root .ops-activity){
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+}
+
 @layer business-scroll-access {
 body .widget[data-content-type=opsCRM]>.widget-content,body .widget[data-content-type=photos]>.widget-content,body .widget[data-content-type=opsPhotoCenter]>.widget-content{right:18px!important}
 body .widget .ops-root.ops-business-center,body .widget [data-ops-type=opsPhotoCenter]{scrollbar-gutter:stable!important;scrollbar-width:auto!important;scrollbar-color:var(--accent) transparent!important}

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://*.supabase.co; form-action 'none'; object-src 'none'">
+  <title>Sign in · Business Center</title>
+  <link rel="stylesheet" href="css/dot-console.css?v=d113c59b4abb">
+  <script src="business/config.js?v=bdd1acca7c1c" defer></script>
+  <script src="business/dot-console.js?v=9809b372af2f" defer></script>
+</head>
+<body>
+  <main>
+    <header class="identity">
+      <div><p class="overline">Business Center</p><h1 id="screen-name">Sign in</h1></div>
+      <button id="lock" hidden>Sign out</button>
+    </header>
+    <noscript>Turn on JavaScript to sign in.</noscript>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <form id="login" hidden autocomplete="off" method="post">
+      <p><label>Username<input type="text" id="username" autocomplete="off" autocapitalize="none" spellcheck="false" required></label></p>
+      <p><label>Password<input type="password" id="password" autocomplete="off" autocapitalize="none" spellcheck="false" required></label></p>
+      <footer><button class="primary" type="submit">Sign in</button></footer>
+    </form>
+    <section id="pair" hidden aria-labelledby="pair-title">
+      <h2 id="pair-title">Pair this browser</h2>
+      <p>Give this code only to the Hub owner to approve in their access settings.</p>
+      <div class="fingerprint">
+        <label for="fingerprint">Pairing code</label>
+        <button id="copy">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></svg>
+          Copy
+        </button>
+        <output id="fingerprint"></output>
+      </div>
+      <button class="primary" id="check">Check connection</button>
+    </section>
+    <section id="workspace" hidden aria-labelledby="workspace-title">
+      <div class="row"><h2 id="workspace-title">Hub records</h2><span id="expiry"></span></div>
+      <p>The owner can review each read and change in the activity log.</p>
+      <div id="areas" role="group" aria-label="Read records"></div>
+      <div id="records" hidden>
+        <div class="row">
+          <h3 id="heading"></h3>
+          <button class="primary" id="add"></button>
+        </div>
+        <input type="search" id="filter" placeholder="Find a record" aria-label="Filter loaded records" autocomplete="off" spellcheck="false">
+        <ul id="items" aria-labelledby="heading"></ul>
+        <p id="empty" hidden></p>
+      </div>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="title">
+    <form id="form" autocomplete="off">
+      <h2 id="title"></h2>
+      <div id="fields"></div>
+      <footer>
+        <button type="button" id="cancel">Cancel</button>
+        <button type="submit" class="primary" id="save">Save changes</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>

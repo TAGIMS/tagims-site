@@ -129,7 +129,7 @@
       view.search=child._query;
     }
     if(type==='opsToday'){
-      view.day=child._workDay;view.list=child._workList;view.month=child._month;view.revPeriod=child._revPeriod;view.openTodo=child._openTodo;view.todoScroll=child.querySelector(".task-items")?.scrollTop;view.boardScroll=child.querySelector(".ops-scroller")?.scrollTop;
+      view.calendar=child._calendarView;view.mode=child._calendarMode;view.day=child._workDay;view.list=child._workList;view.month=child._month;view.revPeriod=child._revPeriod;view.openTodo=child._openTodo;view.todoScroll=child.querySelector(".task-items")?.scrollTop;view.boardScroll=child.querySelector(".ops-scroller")?.scrollTop;
     }
     el._memory[type]=view;
   }
@@ -1752,12 +1752,12 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
       if(isCenter){child._fromOperations=!!el._fromOperations;delete el._fromOperations;}
       if(type==='opsEstimateImport'&&el._openBill){
         child._billingTab=el._openBill.tab;
-        child._docView={scope:HubDocuments.owner(),selected:el._openBill.selected,filter:'all',search:''};
+        child._docView={scope:HubDocuments.owner(),selected:el._openBill.selected,filter:el._openBill.filter||'all',search:el._openBill.search||''};
         delete el._openBill;
       }
       child._memory=state.memory||{};child._rememberOwner=HubDocuments.owner();
       if(isClientView(type))child._clientReturn=state;
-      if(type==='opsToday'){child._workDay=state.day;child._workList=state.list;child._month=state.month;child._revPeriod=state.revPeriod;child._openTodo=state.openTodo;child._todoScroll=state.todoScroll;child._boardScroll=state.boardScroll;}
+      if(type==='opsToday'){child._calendarView=state.calendar;child._calendarMode=state.mode;child._workDay=state.day;child._workList=state.list;child._month=state.month;child._revPeriod=state.revPeriod;child._openTodo=state.openTodo;child._todoScroll=state.todoScroll;child._boardScroll=state.boardScroll;}
       el._child=child;render(child);return;
     }
     el._stopReels?.();
@@ -2092,11 +2092,195 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
   });
   window.addEventListener('hub-project-billing-totals',refresh);
   window.addEventListener('hub-message-status',desk.updateOverviews);
+  // The layout owns the outer Hub page. Keep navigation within it local to this
+  // tab, with no form data, dialogs, actions or records in the snapshot.
+  const resumeView=(()=>{
+    const key='tagims:hub-view:v1';
+    const panes=['.ops-scroller','.task-items','.op-agenda-items','.cal-hours','.check-list',
+      '.jd-list','.jd-detail','.pr-tabs','.bc-people','.bc-profile','.estimate-list','.estimate-focus'];
+    const details=['.pr-checks','.fd-overview-detail-section'];
+    const text=value=>typeof value==='string'?value.slice(0,256):'';
+    const offset=value=>Number.isFinite(value)&&value>=0?value:0;
+    const activePage=()=>document.querySelector('.hub-page[data-active=true]');
+    let owner,pending,timer,ready=false;
+    const positions=new WeakMap();
+    function eachPane(center,visit){
+      visit('center',center);
+      visit('section',center._child);
+      if(center._child._child)visit('directory',center._child._child);
+      for(const selector of panes){
+        const pane=center.querySelector(selector);
+        if(pane)visit(selector,pane);
+      }
+    }
+    function snapshot(center){
+      const child=center._child,leaf=child._child;
+      const view={widget:center.closest('.widget').id,type:child.dataset.opsType,sub:leaf?.dataset.opsType,scroll:{},open:{}};
+      const jobs=child._jobs;
+      if(jobs){
+        Object.assign(view,{id:jobs.id,filter:jobs.filter,query:jobs.query,detail:jobs.detail});
+        const section=child.querySelector('[data-pp-section]:not([hidden])');
+        view.tab=child.querySelector('.pr-tabs [aria-selected=true]')?.dataset.id||section?.dataset.ppSection;
+        view.stretched=!!section?.style.minHeight;
+      }else if(view.type==='opsProcessing'){
+        view.id=leaf?.querySelector('.bc-profile')?.dataset.profile;
+        view.query=leaf?._query;
+      }else if(view.type==='opsEstimateImport'){
+        const doc=child._docView;
+        Object.assign(view,{tab:child._billingTab,id:doc?.selected,filter:doc?.filter,query:doc?.search});
+      }else if(view.type==='opsToday'){
+        Object.assign(view,{day:child._workDay,mode:child._calendarMode,calendar:child._calendarView,list:child._workList});
+      }
+      eachPane(center,(name,el)=>{
+        // On phones the browser can insert a scrollbar and reflow the
+        // document during pagehide. Keep the last visible coordinates.
+        const last=positions.get(el);
+        view.scroll[name]=last&&last.width!==el.clientWidth?last.xy:[el.scrollLeft,el.scrollTop];
+      });
+      for(const selector of details){
+        const el=center.querySelector(selector);
+        if(el)view.open[selector]=el.open;
+      }
+      return view;
+    }
+    function save(){
+      clearTimeout(timer);
+      if(!ready||pending||loadingRecords||loadFailed||owner==='device'||owner!==HubDocuments.owner())return;
+      const page=activePage();
+      if(!page||page.closest('#hubWorkspace')?.inert)return;
+      const focused=page.querySelector('.widget.focused');
+      const centers=[...roots].filter(el=>el.dataset.opsType==='opsCRM'&&el._child&&page.contains(el));
+      const state={owner,page:page.dataset.pageId,focus:focused?.id,content:focused?.dataset.contentType,views:centers.map(snapshot)};
+      try{sessionStorage.setItem(key,JSON.stringify(state));}catch{}
+    }
+    function queue(event){
+      if(!ready||pending||loadingRecords||owner==='device')return;
+      const el=event.target;
+      if(event.type==='scroll'&&!document.hidden&&el instanceof Element){
+        positions.set(el,{width:el.clientWidth,xy:[el.scrollLeft,el.scrollTop]});
+      }
+      clearTimeout(timer);timer=setTimeout(save,300);
+    }
+    function seed(center,view){
+      const {type,sub,tab,id,filter}=view,query=text(view.query);
+      const step=flows.opsCRM.indexOf(type);
+      if(step<0)return;
+      center._step=step;
+      const memory=center._memory={};
+      center._rememberOwner=owner;
+      if(type==='opsProjectWorkspace'){
+        const job=S.data.projects.find(p=>p.id===id);
+        portalFocus='overview';
+        if(id&&!job)return;
+        center._lastJobs={identity:S.mode+':'+(S.user?.id||''),id:job?.id,detail:view.detail===true,
+          filter:Object.hasOwn(jobFilters,filter)||filter==='archived'?filter:'all',query};
+        if(job){
+          selected=job.id;
+          if(['estimates','materials','invoices','changes','payments','receipts','photos','notes'].includes(tab)||
+            (tab==='report'&&(S.mode==='demo'||job.owner_id===S.user?.id)))portalFocus=tab;
+        }
+      }else if(type==='opsProcessing'&&flows.opsProcessing.includes(sub)){
+        const client=S.data.clients.find(c=>c.id===id);
+        memory[type]={step:flows.opsProcessing.indexOf(sub),memory:{[sub]:{id:client?.id,search:id&&!client?'':query}}};
+      }else if(type==='opsEstimateImport'&&Object.hasOwn(HubDocuments.billingTabs,tab)){
+        const filters=['Drafts','Pending','Approved','Declined','Unpaid','Overdue','Paid','Closed'];
+        center._openBill={tab,selected:text(id),filter:filters.includes(filter)?filter:'all',search:query};
+      }else if(type==='opsPhotoCenter'&&flows.opsPhotoCenter.includes(sub)){
+        memory[type]={step:flows.opsPhotoCenter.indexOf(sub)};
+      }else if(type==='opsToday'){
+        const state=memory[type]={};
+        if(/^\d{4}-\d\d-\d\d$/.test(text(view.day))&&Number.isFinite(Date.parse(view.day)))state.day=view.day;
+        if(['month','week','day'].includes(view.mode))state.mode=view.mode;
+        if(['schedule','time'].includes(view.calendar))state.calendar=view.calendar;
+        if(['bills','due','leads','missing','work','collections'].includes(view.list))state.list=view.list;
+      }
+    }
+    function position(center,view){
+      const child=center._child;
+      if(child?.dataset.opsType!==view.type)return;
+      if(child._jobs&&child._jobs.id!==(view.id||null))return;
+      if(view.type==='opsProcessing'&&view.id!==child.querySelector('.bc-profile')?.dataset.profile)return;
+      if(view.type==='opsEstimateImport'&&view.id!==child._docView?.selected)return;
+      for(const selector of details){
+        const el=center.querySelector(selector),open=view.open?.[selector];
+        if(el&&typeof open==='boolean'&&el.open!==open)el.open=open;
+      }
+      if(view.stretched===true){
+        const pane=child.querySelector('.jd-detail'),section=pane?.querySelector('[data-pp-section]:not([hidden])');
+        const tabs=pane?.querySelector('.pr-tabs');
+        if(section&&tabs)section.style.minHeight=Math.max(0,pane.clientHeight-tabs.offsetHeight)+'px';
+      }
+      eachPane(center,(name,el)=>{
+        const xy=view.scroll?.[name];
+        if(Array.isArray(xy))el.scrollTo({left:offset(xy[0]),top:offset(xy[1]),behavior:'instant'});
+      });
+    }
+    function restore(){
+      if(!pending||owner!==HubDocuments.owner())return;
+      const page=activePage();
+      if(!page||page.dataset.pageId!==pending.page||page.closest('#hubWorkspace')?.inert)return;
+      const widget=pending.focus&&document.getElementById(pending.focus);
+      if(widget&&page.contains(widget)&&widget.matches('.widget:not([hidden])')&&widget.dataset.contentType===pending.content){
+        window.setWidgetFocus?.(widget,true);
+      }
+      for(const center of roots){
+        if(center.dataset.opsType!=='opsCRM'||!page.contains(center))continue;
+        const id=center.closest('.widget').id,view=pending.views.find(v=>v?.widget===id);
+        if(!view)continue;
+        if(!pending.applied.has(center)){
+          pending.applied.add(center);
+          dispose(center._child);center._child=null;
+          seed(center,view);
+          render(center);
+        }
+        position(center,view);
+      }
+    }
+    function cancel(){pending?.observer?.disconnect();pending=null;}
+    function accountChanged(){
+      const next=HubDocuments.owner();
+      if(!ready||owner===next)return;
+      owner=next;cancel();
+      try{sessionStorage.removeItem(key);}catch{}
+      expandedProject=expandedClient=null;portalFocus='overview';
+      for(const el of roots)if(el.dataset.opsType==='opsCRM'){
+        el._step=0;delete el._lastJobs;delete el._openBill;
+      }
+    }
+    function start(){
+      if(ready)return;
+      ready=true;owner=HubDocuments.owner();
+      let saved;
+      try{saved=JSON.parse(sessionStorage.getItem(key));}catch{}
+      if(owner==='device'||saved?.owner!==owner||!Array.isArray(saved.views))return;
+      pending={...saved,applied:new WeakSet()};
+      // Let the workspace finish mounting. Billing, calendars and images can
+      // change heights after the first paint. User input always takes priority.
+      const workspace=document.getElementById('hubWorkspace');
+      function mounted(){
+        if(!pending||workspace?.inert)return;
+        pending.observer?.disconnect();
+        requestAnimationFrame(restore);
+        for(const delay of [100,350,800,1500])setTimeout(restore,delay);
+        setTimeout(cancel,1600);
+      }
+      if(workspace?.inert){
+        pending.observer=new MutationObserver(mounted);
+        pending.observer.observe(workspace,{attributes:true,attributeFilter:['inert']});
+      }else mounted();
+    }
+    window.addEventListener('pagehide',save);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)save();});
+    for(const name of ['pointerdown','wheel','keydown'])document.addEventListener(name,cancel,{capture:true,passive:true});
+    for(const name of ['click','input','change','scroll','toggle','hub-pages-changed'])document.addEventListener(name,queue,{capture:true,passive:true});
+    return {start,accountChanged};
+  })();
+
   async function restoreRecords(retry){
     loadingRecords=true;loadFailed=false;refresh();
     try{await (retry?S.reload():S.restore());}
     catch(e){if(loadingRecords){loadFailed=true;status(e.message,true);}}
-    finally{if(loadingRecords){loadingRecords=false;refresh();}}
+    finally{if(loadingRecords){loadingRecords=false;if(!loadFailed)resumeView.start();refresh();}}
   }
   document.addEventListener('ops-figures-saved',event=>{
     const view=event.target,id=view.dataset.financeView,root=view.closest('.pr-project');
@@ -2108,5 +2292,5 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     desk.syncForecasts();
   });
   const widgetPriority=widgetGroups.flatMap(([,types])=>types);
-  window.OpsWidgets={refresh,projectTotals:ledger.totals,groups:widgetGroups,labels:{...Object.fromEntries(widgetPriority.filter(t=>!['opsProjects','opsProjectWorkspace'].includes(t)).map(t=>[t,labels[t]])),opsPipeline:labels.opsPipeline,opsCalendar:labels.opsCalendar},renderers,standaloneProjectPortal,openBusinessSection,showSection:(el,type)=>{el._step=Math.max(0,flows.opsCRM.indexOf(['opsCalendar','opsPipeline'].includes(type)?'opsProjectWorkspace':type));render(el);},account,openProject:(id,tool='overview')=>actions.portalTool(tool+':'+id),start(){S.on(()=>{if(!loadingRecords){loadFailed=false;refresh();}});restoreRecords(false);}};
+  window.OpsWidgets={refresh,projectTotals:ledger.totals,groups:widgetGroups,labels:{...Object.fromEntries(widgetPriority.filter(t=>!['opsProjects','opsProjectWorkspace'].includes(t)).map(t=>[t,labels[t]])),opsPipeline:labels.opsPipeline,opsCalendar:labels.opsCalendar},renderers,standaloneProjectPortal,openBusinessSection,showSection:(el,type)=>{el._step=Math.max(0,flows.opsCRM.indexOf(['opsCalendar','opsPipeline'].includes(type)?'opsProjectWorkspace':type));render(el);},account,openProject:(id,tool='overview')=>actions.portalTool(tool+':'+id),start(){S.on(()=>{if(!loadingRecords){resumeView.accountChanged();loadFailed=false;refresh();}});restoreRecords(false);}};
 })();

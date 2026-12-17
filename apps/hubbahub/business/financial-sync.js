@@ -7,45 +7,163 @@
   let owner=null,revision=null,enabled=false,loading=false,busy=false,dirty=false,timer,epoch=0;
   const copy=()=>JSON.parse(JSON.stringify(FD.data));
   const cacheKey=id=>'hub-financial-account:'+id;
-  function journal(){if(owner)localStorage.setItem(cacheKey(owner),JSON.stringify({worksheet:copy(),revision,pending:dirty}));}
+  const safe=HubSyncSafety,activeKey='hub152:hub-financial-dashboard-v1',boundKey='hub-financial-bound-owner';
+  let guard=null,paused=false,disk=null,hasLocal=false,installing=false;
+  function pause(message){
+    enabled=false;clearTimeout(timer);guard?.pause(message);say(message);
+  }
+  function snapshot(){return {worksheet:copy(),revision,pending:dirty,paused};}
+  function journal(){
+    if(!guard)return;
+    guard.cache(snapshot());
+  }
   function freeze(value){document.querySelectorAll('.fd-root').forEach(e=>e.inert=value);}
+  function check(){
+    guard.check();
+    if(safe.read(boundKey)!==owner||safe.read(activeKey)!==disk)throw Error('The worksheet changed in another tab.');
+  }
+  fdStorage.beforeWrite=()=>{
+    if(installing)return;
+    if(!owner){
+      if(safe.read(boundKey))throw Error('Sign in before saving this worksheet.');
+      return;
+    }
+    try{check();}
+    catch(e){pause('Another tab changed this worksheet. Save stopped.');throw e;}
+  };
   async function save(){
-    if(!enabled||!owner||loading||busy||!dirty)return;
-    const account=owner,run=epoch,payload=copy(),serialized=JSON.stringify(payload);busy=true;say('Saving finances…');
-    try{const row=await OpsStore.saveFinancials(payload,revision);if(run!==epoch||account!==owner)return;revision=row.revision;dirty=JSON.stringify(FD.data)!==serialized;journal();say(dirty?'Saving newer edits…':'Finances saved to your login.');if(dirty)timer=setTimeout(save,400);}
-    catch(e){if(run===epoch){enabled=false;say('Local edits are safe. Sync paused: '+e.message);}}
-    finally{busy=false;}
+    if(!enabled||paused||!owner||loading||busy||!dirty)return;
+    const account=owner,run=epoch,payload=copy(),g=guard;busy=true;say('Saving finances.');
+    try{
+      check();
+      await g.protect(()=>OpsStore.loadFinancials(),revision,'worksheet');
+      if(run!==epoch||owner!==account)return;
+      check();if(!safe.same(FD.data,payload))return;
+      const row=await OpsStore.saveFinancials(payload,revision);
+      if(run!==epoch||account!==owner)return;
+      check();g.verify(row);g.remote=payload;revision=row.revision;dirty=!safe.same(FD.data,payload);
+      journal();say(dirty?'Saving newer edits.':'Finances saved to your login.');
+    }catch(e){if(run===epoch){
+      if(e.conflict){paused=true;try{journal();}catch{}}
+      pause('Financial sync paused. Check versions and browser storage.');
+    }}
+    finally{if(run===epoch){busy=false;if(enabled&&dirty)timer=setTimeout(save,400);}}
+  }
+  function install(worksheet,nextRevision,recovery=false,pending=recovery){
+    check();
+    const next=FD.prepare(worksheet),old=guard.raw;
+    const cached=JSON.parse(old);
+    if(hasLocal&&cached&&!safe.same(cached.worksheet,JSON.parse(disk)))guard.backup('before-switch',cached);
+    if(hasLocal)guard.backup(recovery?'undo':'before-load',{...snapshot(),worksheet:JSON.parse(disk)});
+    guard.cache({worksheet:next,revision:nextRevision,paused:recovery,pending});
+    installing=true;
+    try{
+      safe.put(activeKey,next);
+      FD.replace(next,false);
+      document.dispatchEvent(new CustomEvent('hub-financial-saved'));
+    }catch(e){
+      guard.check();
+      if(old===null)localStorage.removeItem(guard.key);else localStorage.setItem(guard.key,old);
+      guard.raw=old;
+      if(disk===null)localStorage.removeItem(activeKey);else localStorage.setItem(activeKey,disk);
+      throw e;
+    }finally{installing=false;}
+    disk=safe.read(activeKey);hasLocal=true;revision=nextRevision;dirty=pending;paused=recovery;enabled=false;
+  }
+  function recoverFinance(v){
+    if(busy||loading)throw Error('Busy');
+    install(v.worksheet,revision,true);
+    pause('Restored on this browser. Financial sync paused.');
   }
   async function load(force=false){
-    if(!owner)return;
-    const run=epoch,account=owner;loading=true;freeze(true);say('Checking saved finances…');
+    if(!owner||!guard||loading||busy)return;
+    const run=epoch,g=guard,start=copy(),raw=g.raw;loading=true;freeze(true);say('Checking saved finances.');
     try{
+      check();
+      const cached=raw===null?null:JSON.parse(raw),local=hasLocal?JSON.parse(disk):null;
+      if(raw!==null&&(!cached||cached.owner&&cached.owner!==owner||cached.revision!=null&&(!Number.isSafeInteger(cached.revision)||cached.revision<1)))throw Error();
+      if(cached)FD.prepare(cached.worksheet);
+      if(hasLocal)FD.prepare(local);
       const row=await OpsStore.loadFinancials();if(run!==epoch)return;
-      let cached=null;try{cached=JSON.parse(localStorage.getItem(cacheKey(account)));}catch{}
-      if(force&&cached)localStorage.setItem(cacheKey(account)+':before-load',JSON.stringify(cached));
-      if(cached?.pending&&!force){
-        FD.replace(cached.worksheet);revision=cached.revision;dirty=true;
-        enabled=(row?.revision??null)===revision;
-        say(enabled?'Resuming unsaved edits…':'Newer saved finances exist. Your local edits are backed up; use Load saved finances to switch.');
+      check();g.verify(row);
+      if(!safe.same(start,FD.data)||g.raw!==raw)throw Error('Local edit during download.');
+      if(row)FD.prepare(row.worksheet);
+      const prior=cached?.revision??null;
+      revision=prior;paused=!!cached?.paused;
+      if(!force&&(paused||cached&&hasLocal&&local&&!safe.same(local,cached.worksheet))){
+        pause('Browser copies differ. Financial sync paused.');return;
+      }
+      if(prior!==null&&(!row||row.revision<prior))throw Error('Older cloud revision.');
+      g.remote=row?JSON.parse(JSON.stringify(row.worksheet)):null;
+      if(cached?.pending&&!force&&(row||prior!==null)){
+        dirty=true;
+        if(!row||row.revision!==prior)throw Error('Versions differ.');
+        enabled=true;say('Resuming unsaved edits.');
       }else if(row){
-        if(!force)localStorage.setItem(cacheKey(account)+':before-load',JSON.stringify({worksheet:copy()}));
-        FD.replace(row.worksheet);revision=row.revision;enabled=true;dirty=false;journal();say('Finances synced to your login.');
-      }else{revision=null;enabled=false;dirty=false;say('No finances saved to this login yet. Use Save finances to my login on your original device.');}
-    }catch(e){if(run===epoch){enabled=false;say('Local finances retained. '+e.message);}}
+        const same=hasLocal&&safe.same(JSON.parse(disk),row.worksheet);
+        if(!force&&!same&&hasLocal&&(prior===null||row.revision===prior))throw Error('Unconfirmed cloud version.');
+        if(!same){install(row.worksheet,row.revision);enabled=true;}
+        else{revision=row.revision;enabled=true;dirty=paused=false;g.cache({worksheet:JSON.parse(disk),revision,pending:false});}
+        say('Finances synced to your login.');
+      }else{enabled=false;say('No finances saved to this login yet. Use Save finances to my login on your original device.');}
+      g.pause('');
+    }catch(e){if(run===epoch)pause('Financial sync paused. Check versions and browser storage.');}
     finally{if(run===epoch){loading=false;freeze(false);if(enabled&&dirty)timer=setTimeout(save,100);}}
   }
   function accountChanged(){
     const next=OpsStore.mode==='cloud'?OpsStore.user?.id:null;if(next===owner)return;
-    clearTimeout(timer);if(owner)journal();const previous=owner;owner=next;epoch++;enabled=false;dirty=false;revision=null;loading=true;
-    // Do not expose one signed-in account's worksheet to another account.
-    const bound=localStorage.getItem('hub-financial-bound-owner');
-    if(previous||(bound&&bound!==next))FD.replace(FD.fresh());
-    loading=false;
-    if(next){localStorage.setItem('hub-financial-bound-owner',next);load();}else{freeze(false);say('Sign in to sync finances between devices.');}
+    clearTimeout(timer);const previous=owner;owner=next;epoch++;enabled=dirty=paused=busy=loading=false;revision=null;
+    guard=null;
+    try{
+      const bound=safe.read(boundKey);
+      disk=safe.read(activeKey);hasLocal=disk!==null&&(!bound||bound===next);
+      guard=safe.watch('F',next,cacheKey(next),recoverFinance);
+      if(previous||(bound&&bound!==next)){
+        // Do not expose or clear the previous account's browser record.
+        if(bound&&disk!==null){
+          const cached=JSON.parse(safe.read(cacheKey(bound)));
+          if(!cached)safe.put(cacheKey(bound),{owner:bound,worksheet:JSON.parse(disk),pending:true,paused:true,revision:null});
+          else if(!safe.same(cached.worksheet,JSON.parse(disk))){
+            const k=cacheKey(bound)+':before-switch';
+            if(safe.read(k)&&!safe.same(JSON.parse(safe.read(k)).worksheet,JSON.parse(disk)))throw Error();
+            safe.put(k,{owner:bound,at:Date.now(),worksheet:JSON.parse(disk)});
+          }
+          if(safe.read(activeKey)!==disk)throw Error();
+          // The verified, user-scoped copy above survives sign-out. Never leave it in the guest slot.
+          localStorage.removeItem(activeKey);disk=null;hasLocal=false;
+        }
+        FD.replace(FD.fresh(),false);
+        localStorage.removeItem(boundKey);
+      }
+      if(next){
+        localStorage.setItem(boundKey,next);
+        if(!hasLocal&&guard.raw!==null){
+          const cached=JSON.parse(guard.raw);
+          if(cached.owner&&cached.owner!==next)throw Error();
+          install(cached.worksheet,cached.revision??null,!!cached.paused,!!cached.pending);
+        }
+        load();
+      }else{freeze(false);say('Sign in to sync finances between devices.');}
+    }catch{guard=null;FD.replace(FD.fresh(),false);freeze(true);say('Could not open this account. Check browser storage.');}
   }
-  document.addEventListener('hub-financial-saved',()=>{if(loading||!owner)return;dirty=true;journal();if(enabled){say('Finances waiting to sync…');clearTimeout(timer);timer=setTimeout(save,700);}});
+  document.addEventListener('hub-financial-saved',()=>{
+    if(installing||!owner||!guard)return;
+    try{
+      const current=safe.read(activeKey);
+      if(!safe.same(JSON.parse(current),FD.data))throw Error();
+      if(!enabled&&guard.raw){
+        const cached=JSON.parse(guard.raw);
+        if(!safe.same(cached.worksheet,JSON.parse(disk)))guard.backup('before-load',cached);
+      }
+      disk=current;
+      hasLocal=true;dirty=true;
+      if(loading||guard.notice)paused=true;
+      journal();
+      if(enabled&&!paused){say('Finances waiting to sync.');clearTimeout(timer);timer=setTimeout(save,700);}
+    }catch{pause('Financial sync paused. Check browser storage.');}
+  });
   host.querySelector('[data-finance-connect]').addEventListener('click',async()=>{
-    if(!owner){say('Sign in first.');return;}if(loading||busy)return;
+    if(!owner){say('Sign in first.');return;}if(loading||busy||paused||!guard||guard.notice)return;
     // Insert-only initial upload: a second device cannot overwrite an existing row.
     if(revision===null){enabled=true;dirty=true;journal();await save();}else if(enabled){dirty=true;journal();await save();}else say('Use Load saved finances to resolve the newer saved version first.');
   });

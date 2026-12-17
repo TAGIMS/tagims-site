@@ -168,44 +168,94 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
   function finishButton(p){
     if(!isOpen(p)||!isOwner(p))return '';
     const t=ledger.totals(p.id),count=Number.isFinite(t.days)?Math.max(0,t.days):'–';
-    const label=t.doneDate?format(t.doneDate,{month:'short',day:'numeric',year:'numeric'}):'Set end date';
+    const label=t.doneDate?format(t.doneDate,{weekday:'short',month:'short',day:'numeric',year:'numeric'}):'Set end date';
     return `<button type="button" class="job-finish" data-action="projectEnd" data-id="${esc(p.id)}" title="Change estimated end date" aria-label="Estimated end date for ${esc(p.name)} · ${count} workdays left · ${label}">
       <span class="job-days">${count}</span><span>Workdays left<small>${label}</small></span></button>`;
   }
   function projectEnd(id){
     const p=getProject(id),key=scope(),old=finishDate(id);
     if(!isOwner(p)||!isOpen(p))throw Error('Choose an open project.');
-    let today=businessDate(),day=old?.due_date||today,month=day.slice(0,7)+'-01';
-    const modal=dialog('Estimated end date',`<div class="finish-picker">
-      <div class="finish-cover"><span>${esc(p.name)}</span><button type="button" data-finish-today></button>
+    projectDatePicker('Estimated end date',p.name,old?.due_date,()=>{
+      const events=businessEvents();
+      return d=>{
+        const n=workdays(firstWorkday(id,d,events),d);
+        return n+' workday'+(n===1?'':'s')+' left';
+      };
+    },day=>{
+      checkScope(key);
+      const job=getProject(id),current=finishDate(id);
+      if(!isOwner(job)||!isOpen(job)||current?.id!==old?.id||current?.revision!==old?.revision)throw Error('Schedule changed. Reopen this project.');
+      const events=readEvents();
+      const starts=events.filter(e=>e.calendar==='timeline'&&!e.done&&e.jobId===id).map(e=>e.due_date);
+      if(starts.length&&starts.every(d=>d>day))throw Error('Choose a date on or after the project starts.');
+      const prior=events.find(e=>e.id===old?.id);
+      const next={...prior,id:prior?.id||crypto.randomUUID(),revision:crypto.randomUUID(),kind:'business',calendar:'timeline',done:true,jobId:id,
+        title:'DONE - '+job.name,due_date:day,through:day,daily:true,note:prior?.note||'',standalone:prior?.standalone||false};
+      const figures=ledger.totals(id);
+      if(figures.override)ledger.savePlan(id,figures.plan,null,figures);
+      changeEvent(key,prior,next);
+      revealCalendar('timeline');
+    });
+  }
+
+  // A wait starts tomorrow. The project duration above also includes work
+  // being done today, and may start later if the project hasn't begun.
+  function checkWait(day,today){
+    if(!day)return 'Set date';
+    if(day===today)return 'Today';
+    const late=day<today;
+    const n=late?workdays(offset(day,1),today):workdays(offset(today,1),day);
+    if(!n)return late?'Past due':day===offset(today,1)?'Tomorrow':'This weekend';
+    return n+' workday'+(n===1?'':'s')+(late?' overdue':'');
+  }
+  function nextCheck(checks){
+    return checks.reduce((next,c)=>c.open>0&&(!next||c.date&&(!next.date||c.date<next.date))?c:next,null);
+  }
+  function nextCheckButton(p,checks){
+    if(!isOwner(p))return '';
+    const c=nextCheck(checks);
+    if(!c)return '';
+    const today=businessDate(),day=c.date,wait=checkWait(day,today);
+    const month=day?format(day,{month:'short'}):'';
+    const when=day?format(day,{weekday:'long',month:'short',day:'numeric',year:'numeric'}):'Date not set';
+    const detail=esc(c.label+' · '+D.display(c.open)+' · '+when);
+    return `<button type="button" class="job-finish job-next-check" data-action="pickNextCheck" data-id="${esc(p.id)}"
+      title="${detail}" aria-label="Next check for ${esc(p.name)} · ${detail} · ${wait}" ${day&&day<today?'data-late':''}>
+      <span class="job-days" aria-hidden="true">${day?`<b>${month}</b><em>${Number(day.slice(-2))}</em><span class="job-weekday">${format(day,{weekday:'short'})}</span>`:'–'}</span>
+      <span>Next check<small>${wait}</small></span></button>`;
+  }
+  function pickNextCheck(id){
+    const p=getProject(id),key=scope();
+    if(!isOwner(p))throw Error('Reopen this project.');
+    const before=nextCheck(ledger.projectChecks(id));
+    if(!before)throw Error('There are no outstanding checks.');
+    projectDatePicker('Expected check date',before.label+' · '+D.display(before.open),before.date,
+      today=>d=>checkWait(d,today),day=>{
+        checkScope(key);
+        const c=nextCheck(ledger.projectChecks(id));
+        if(!isOwner(getProject(id))||!c||c.key!==before.key||c.date!==before.date||c.open!==before.open||c.proof!==before.proof)
+          throw Error('The payment schedule changed. Reopen the calendar.');
+        ledger.updateCheck(id,c,'date',day);
+        document.dispatchEvent(new CustomEvent('ops-check-date'));
+      });
+  }
+
+  function projectDatePicker(title,caption,initial,labels,save){
+    let today=businessDate(),day=initial||today,month=day.slice(0,7)+'-01';
+    const modal=dialog(title,`<div class="finish-picker">
+      <div class="finish-cover"><span>${esc(caption)}</span><button type="button" data-finish-today></button>
       <div class="finish-nav"><button type="button" data-month="-1" aria-label="Previous month">‹</button><b></b><button type="button" data-month="1" aria-label="Next month">›</button></div></div>
       <div class="finish-grid"></div>
       <output aria-live="polite"></output>
-      </div>`,()=>{
-        checkScope(key);
-        const job=getProject(id),current=finishDate(id);
-        if(!isOwner(job)||!isOpen(job)||current?.id!==old?.id||current?.revision!==old?.revision)throw Error('Schedule changed. Reopen this project.');
-        const events=readEvents();
-        const starts=events.filter(e=>e.calendar==='timeline'&&!e.done&&e.jobId===id).map(e=>e.due_date);
-        if(starts.length&&starts.every(d=>d>day))throw Error('Choose a date on or after the project starts.');
-        const prior=events.find(e=>e.id===old?.id);
-        const next={...prior,id:prior?.id||crypto.randomUUID(),revision:crypto.randomUUID(),kind:'business',calendar:'timeline',done:true,jobId:id,
-          title:'DONE - '+job.name,due_date:day,through:day,daily:true,note:prior?.note||'',standalone:prior?.standalone||false};
-        const figures=ledger.totals(id);
-        if(figures.override)ledger.savePlan(id,figures.plan,null,figures);
-        changeEvent(key,prior,next);
-        revealCalendar('timeline');
-      },'Save date');
+      </div>`,()=>save(day),'Save date');
     const grid=modal.querySelector('.finish-grid'),out=modal.querySelector('output');
     const jump=modal.querySelector('[data-finish-today]');
-    let events;
-    const count=d=>workdays(firstWorkday(id,d,events),d);
-    const label=d=>{const n=count(d);return n+' workday'+(n===1?'':'s')+' left';};
     const picker=modal.querySelector('.finish-picker');
     picker.refreshDate=draw;
     jump.onclick=()=>{day=businessDate();month=day.slice(0,7)+'-01';draw();};
     function draw(){
-      today=businessDate();events=businessEvents();
+      today=businessDate();
+      const label=labels(today);
       jump.textContent='Today · '+format(today,{month:'short',day:'numeric',year:'numeric'});
       modal.querySelector('.finish-nav b').textContent=format(month,{month:'long',year:'numeric'});
       const start=offset(month,-parseDay(month).getDay());
@@ -213,10 +263,9 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       grid.innerHTML=['Su','Mo','Tu','We','Th','Fr','Sa'].map(s=>'<small>'+s+'</small>').join('')+
         Array.from({length},(_,i)=>{
           const d=offset(start,i);
-          return `<button type="button" data-finish="${d}" aria-label="${format(d,{month:'long',day:'numeric',year:'numeric'})} · ${label(d)}" aria-pressed="${d===day}" ${d===today?'aria-current="date"':''} ${d.slice(0,7)!==month.slice(0,7)?'data-outside':''}><span>${+d.slice(-2)}</span><i aria-hidden="true">${label(d)}</i></button>`;
+          return `<button type="button" data-finish="${d}" aria-label="${format(d,{weekday:'long',month:'long',day:'numeric',year:'numeric'})} · ${label(d)}" aria-pressed="${d===day}" ${d===today?'aria-current="date"':''} ${d.slice(0,7)!==month.slice(0,7)?'data-outside':''}><span>${+d.slice(-2)}</span><i aria-hidden="true">${label(d)}</i></button>`;
         }).join('');
-      const days=count(day);
-      out.textContent=format(day,{month:'short',day:'numeric',year:'numeric'})+' · '+days+' workday'+(days===1?'':'s')+' left';
+      out.textContent=format(day,{weekday:'long',month:'short',day:'numeric',year:'numeric'})+' · '+label(day);
     }
     modal.querySelectorAll('[data-month]').forEach(b=>b.onclick=()=>{month=offset(month,b.dataset.month==='1'?31:-1).slice(0,7)+'-01';draw();});
     grid.onclick=e=>{const d=e.target.closest('[data-finish]')?.dataset.finish;if(!d)return;day=d;month=d.slice(0,7)+'-01';draw();grid.querySelector('[aria-pressed=true]').focus();};
@@ -1112,7 +1161,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="${paths[name]||paths.Other}"/></svg>`;
   }
   // Writes through the same project cost ledger that backs the Expenses report.
-  function newPurchase(dropped){
+  function newPurchase(dropped,source){
     if(document.querySelector('dialog.purchase-editor[open]'))return;
     ringRegister();
     const owner=scope(),prefs='hub:purchases:'+owner;
@@ -1128,7 +1177,10 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     let last={};
     try{last=JSON.parse(localStorage.getItem(prefs))||{};}catch{}
     const recent=(Array.isArray(last.projects)?last.projects:[]).map(getProject).filter(p=>isOwner(p)&&isOpen(p));
-    const chosen=recent[0]||(projects.length===1?projects[0]:null);
+    const contextId=source?.closest('[data-project-context-id]')?.dataset.projectContextId;
+    const project=contextId&&projects.find(p=>p.id===contextId);
+    if(contextId&&!project)return status('Reopen the project to log this purchase.',true);
+    const chosen=project||recent[0]||(projects.length===1?projects[0]:null);
     const defaultCat=categories.includes(last.category)&&last.category!=='Refund'?last.category:'Materials';
     const names=new Map(S.data.clients.map(c=>[c.id,c.name]));
     const title=p=>[p.name,names.get(p.client_id)].filter(Boolean).join(' \u00b7 ');
@@ -1677,7 +1729,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     document.querySelectorAll('.receipt-over').forEach(el=>el.classList.remove('receipt-over'));
     const files=Array.from(e.dataTransfer.files);
     if(target.matches('.purchase-register')){
-      newPurchase(files.length===1?files[0]:null);
+      newPurchase(files.length===1?files[0]:null,target);
       if(files.length>1){
         const alert=document.querySelector('.purchase-editor [role=alert]');
         if(alert)alert.textContent='Drop one receipt here, or open Scan / upload in project expenses for a batch.';
@@ -1790,64 +1842,16 @@ function contactToggle(c,dates=contactDates(),prominent=false){
     if([spendingKey(),targetKey(),revenueKey(),sampleKey(),sourceKey()].includes(e.key))updateOverviews();
   });
   let financeFrame;
-  document.addEventListener('hub-financial-saved',()=>{
+  document.addEventListener('hub-financial-saved',event=>{
     cancelAnimationFrame(financeFrame);
     financeFrame=requestAnimationFrame(()=>{
-      const editing=document.activeElement?.closest('[data-fd-embed]')?.closest('.ops-activity');
-      if(editing){
-        // Avoid replacing the Dashboard editor on each keystroke.
-        const f=snapshot(),stat=editing.querySelector('[data-action=runwaySettings]');
-        if(stat){
-          const {value,hint}=runwayLabels(f);
-          stat.querySelector('strong').textContent=value;
-          stat.querySelector('small').textContent=hint;
-        }
-      }else updateOverviews();
+      updateOverviews();
       syncForecasts();
     });
   });
   // Financial Dashboard uses dollars. Convert its outputs to the same integer
   // cents used by invoices. Checks and invoice balances can describe the same job.
   const toCents=v=>Math.round(Number(v)*100);
-  // The Dashboard owns the include flag. Keep a transient reference to the
-  // row so a reordered or reloaded worksheet cannot toggle the wrong check.
-  const overviewRefs=new WeakMap();
-  let overviewSerial=0;
-  function overviewCheckBox(r){
-    const row=FD.data.pipeline[r.index];
-    let ref=overviewRefs.get(row);
-    if(!ref||ref.owner!==scope()){
-      ref={owner:scope(),token:String(++overviewSerial)};
-      overviewRefs.set(row,ref);
-    }
-    const label=[r.label,centsLabel(r.cents),r.milestone,r.date].filter(Boolean).join(', ');
-    return `<input type="checkbox" data-overview-check="${r.index}" data-check-ref="${ref.token}"
-      aria-label="Include ${esc(label)} in calculations" ${r.included?'checked':''}>`;
-  }
-  document.addEventListener('change',e=>{
-    const box=e.target.closest('[data-overview-check]');
-    if(!box)return;
-    const root=box.closest('.ops-root'),index=Number(box.dataset.overviewCheck);
-    const row=FD.data.pipeline[index],ref=overviewRefs.get(row);
-    if(!root||!ref||ref.token!==box.dataset.checkRef||ref.owner!==scope()||S.mode==='signed-out'||
-       document.querySelector('.fd-root[inert]')||!FD.scheduledCheck(row)){
-      box.checked=!box.checked;
-      status('Checks are updating. Try again in a moment.',true);
-      updateOverviews();
-      return;
-    }
-    if(!!row.include===box.checked)return;
-    row.include=box.checked;
-    const focused=document.activeElement===box;
-    FD.save();
-    FD.refresh();
-    // The existing hub-financial-saved listener repaints Operations next frame.
-    if(focused)requestAnimationFrame(()=>{
-      if(document.activeElement===document.body&&root.isConnected)
-        root.querySelector('[data-check-ref="'+ref.token+'"]')?.focus({preventScroll:true});
-    });
-  });
-
   function overviewWork(data){
     const projects=ledger.ordered().filter(isOwner),byId=new Map(projects.map(p=>[p.id,p]));
     const approved=new Set(S.data.pipeline_entries.filter(e=>e.status!=='complete').map(e=>e.project_id));
@@ -2375,47 +2379,711 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     }
     return months;
   }
-  function activityChecks(f){
-    const rows=f.scheduled.map(r=>`<label class="activity-check">
-        ${overviewCheckBox(r)}
-        <span class="check-job">${esc(r.label)}</span><strong>${centsLabel(r.cents)}</strong>
-      </label>`).join('');
-    const empty=f.fd?'No scheduled checks':'Dashboard unavailable';
-    return `<section class="activity-checks" aria-label="Scheduled checks">
-      <header><h4>Scheduled checks</h4><button type="button" data-action="openChecks" title="Manage checks in Financial Dashboard">Manage</button></header>
-      <div class="check-list">${rows||'<button type="button" class="check-empty" data-action="openChecks">'+empty+'</button>'}</div>
-      <footer aria-live="polite">
-        <div class="check-included"><span>Included in runway</span><strong>${centsLabel(f.incoming)}</strong></div>
-        <div class="check-total"><span>All scheduled checks</span><strong>${centsLabel(f.scheduledTotal)}</strong></div>
-      </footer>
-    </section>`;
+  // Read only the existing Operations worksheet and enabled project forecasts.
+  // FD amounts are dollars. Project remainders and all returned events are cents.
+  function overviewBills(d,today,end){
+    const events=[],issues=[];
+    const present=v=>v!=null&&String(v).trim()!=='';
+    const cents=v=>{
+      if(!present(v)||!['number','string'].includes(typeof v))return null;
+      const n=toCents(v);
+      return Number.isSafeInteger(n)&&n>=0?n:null;
+    };
+    const dateOf=r=>{
+      const date=r.dueDate||r.date||'';
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return '';
+      const day=new Date(date+'T12:00:00Z');
+      return Number.isFinite(day.valueOf())&&day.toISOString().slice(0,10)===date?date:'';
+    };
+    for(const scope of ['business','personal']){
+      (d[scope]||[]).forEach((r,i)=>{
+        const personal=scope==='personal',pending=!personal&&r.pending===true;
+        if(!pending&&![r.vendor,r.amount,r.now,r.day,r.dueDate,r.date].some(present))return;
+        const id='bill:'+(r.billId||scope+'.'+i),kind=personal?'personal':'bill';
+        const label=String(r.vendor||'').trim()||(personal?'Personal bill':'Business bill');
+        const day=Number(r.day);
+        const monthly=!(r.dueDate||r.date)&&Number.isInteger(day)&&day>=1&&day<=31;
+        const [year,month]=today.split('-').map(Number);
+        const due=n=>new Date(Date.UTC(year,month+n-1,
+          Math.min(day,new Date(Date.UTC(year,month+n,0)).getUTCDate()))).toISOString().slice(0,10);
+        const date=monthly?due(0):dateOf(r);
+        // Due may be a partial installment. Late and Bridge are alternate
+        // worksheet columns for this same bill, never additional cash debits.
+        const amount=cents(present(r.now)?r.now:r.amount);
+        const item={id,kind,label,section:'bills',path:scope+'.'+i+'.now'};
+        if(pending||(!r.paid&&amount!==0)){
+          const note=pending?'Bank pending':date&&date<today?'Past due':monthly?'Monthly due day':'';
+          events.push({...item,date,amount:amount||null,pending,note});
+        }
+        if(!monthly)return;
+        // Paid and pending apply to this installment only. Anchor each month
+        // independently so a 31st that falls in February returns to March 31.
+        const regular=cents(r.amount);
+        if(regular===0)return;
+        for(let n=1;due(n)<=end;n++){
+          const next=due(n);
+          events.push({...item,id:id+':'+next,date:next,amount:regular,projected:true,
+            path:scope+'.'+i+'.amount',note:'Monthly estimate'});
+        }
+      });
+    }
+    for(const group of ['materials','other']){
+      (d[group]||[]).forEach((r,i)=>{
+        const pending=r.pending===true,label=String(r.name||'').trim();
+        if(!pending&&r.include===false)return;
+        // The empty worksheet ships with two named, unpriced placeholders.
+        const fallback=group==='materials'?'Materials':'Other';
+        if(!pending&&!present(r.amount)&&!r.date&&!r.dueDate&&(!label||label===fallback))return;
+        const amount=cents(r.amount);
+        if(amount===0&&!pending)return;
+        events.push({id:'expense:'+(r.expenseId||group+'.'+i),kind:group==='materials'?'materials':'expense',
+          label:label||fallback,amount:amount||null,date:dateOf(r),pending,
+          section:'expenses',path:group+'.'+i+'.amount',settled:!!r.paid&&!pending,note:r.paid&&!pending?'In bank balance':pending?'Bank pending':''});
+      });
+    }
+    // Project forecasts already subtract recorded purchases. Never add the
+    // raw budget, receipts, material lists or a Sandbox allocation a second time.
+    for(const p of window.HubProjectPlans?.()||[]){
+      if(!p.open||!p.include)continue;
+      if(p.partial)issues.push(p.name+' · Check incomplete project forecast');
+      for(const [kind,amount] of [['materials',p.material],['expense',p.other]]){
+        if(!Number.isSafeInteger(amount)||amount<=0)continue;
+        events.push({id:'forecast:'+p.id+':'+kind,kind,label:p.name+(kind==='materials'?' materials':' costs'),
+          amount,date:'',section:'expenses',action:'editForecast',target:p.id,note:'Remaining estimate'});
+      }
+    }
+    return {events,issues};
   }
-  function runwayLabels(f){
-    const runway=f.covered?'Covered':f.days==null?'—':f.days+(f.days===1?' day':' days');
-    const hint=f.covered?'No monthly bills':f.days==null?'Set monthly spending':f.custom?'Monthly spending override':'Cash + selected checks';
-    return {value:runway,hint};
+
+  // There is no payday or bank-cleared flag on a visit, shift or job cost.
+  // Reserve payroll on its work date. Never replay old shifts against today's bank balance.
+  function overviewCrew(today,end){
+    const events=[],issues=new Set(),planned=new Map(),actual=new Map(),assigned=new Map();
+    const rates=typeof FD==='undefined'?[]:FD.data?.employees||[],local=crew();
+    const inRange=date=>date>=today&&(!end||date<=end);
+    const personDay=(date,name)=>date+':'+personKey(name);
+    const mark=(project,date)=>{
+      if(!assigned.has(project))assigned.set(project,new Set());
+      assigned.get(project).add(date);
+    };
+    const rateFor=key=>{
+      const matches=rates.filter(r=>personKey(r.name)===key);
+      if(matches.length>1)return null;
+      const rate=Math.round(Number(matches[0]?.rate)*100);
+      const cents=rate>0?rate:local.find(r=>personKey(r.name)===key)?.rate;
+      return Number.isSafeInteger(cents)&&cents>0?cents:null;
+    };
+    for(const v of visits()){
+      const p=getProject(v.project_id),date=v.due_date;
+      if(!isOwner(p)||!isOpen(p)||!inRange(date)||v.status==='canceled')continue;
+      mark(p.id,date);
+      for(const name of v.people){
+        const key=personKey(name),id=personDay(date,name);
+        if(!key||key==='owner'||planned.has(id))continue;
+        // A day rate applies once even when the same person visits two jobs.
+        const amount=rateFor(key);
+        planned.set(id,{date,name,amount,project:p.id,action:v.status==='done'?'operationsLink':'visitEdit',
+          target:v.status==='done'?'opsTimesheet':v.id});
+      }
+    }
+    for(const p of S.data.projects.filter(isOwner)){
+      // Use the same employee/date matching as Projects, including its credit for
+      // labor logged without a name. Never add the entire timesheet on top of costs.
+      const source=laborSources(p.id,costs(p.id).filter(r=>!r.deleted&&Number.isSafeInteger(r.amount)));
+      if(source.state!=='ready')issues.add(source.state==='loading'?'Timesheet loading':'Verify payroll · timesheet unavailable');
+      const names=new Map(),owed=new Map(),shared=new Map();
+      for(const wage of source.wages){
+        if(wage.date<today){issues.add('Verify prior payroll · payment status unavailable');continue;}
+        if(!inRange(wage.date))continue;
+        mark(p.id,wage.date);
+        const id=personDay(wage.date,wage.name);
+        names.set(id,wage.name);
+        if(wage.amount==null){
+          if(!planned.has(id))planned.set(id,{date:wage.date,name:wage.name,amount:null,project:p.id,action:'operationsLink',target:'opsTimesheet'});
+          issues.add(wage.open?'Open shift · verify payroll':'Missing timesheet rate');
+        }else{
+          owed.set(id,(owed.get(id)||0)+wage.amount);
+          planned.delete(id);
+        }
+      }
+      for(const row of [...source.labor,...source.extra]){
+        if(!row.date){issues.add('Labor needs a work date');continue;}
+        if(row.date<today){issues.add('Verify prior payroll · payment status unavailable');continue;}
+        if(!inRange(row.date))continue;
+        mark(p.id,row.date);
+        const named=personKey(row.employee),id=named?personDay(row.date,named):row.date+':unassigned:'+p.id;
+        if(named)owed.set(id,(owed.get(id)||0)-row.amount);
+        else shared.set(row.date,id);
+        const name=names.get(id)||planned.get(id)?.name||row.employee||'Crew';
+        planned.delete(id);
+        const amount=(actual.get(id)?.amount||0)+row.amount;
+        actual.set(id,{date:row.date,name,amount,actual:true,
+          action:row.category==='Labor'?'portalTool':'operationsLink',
+          target:row.category==='Labor'?'report:'+p.id:'opsTimesheet'});
+      }
+      // Only the unidentified amount left after matching timesheets can overlap
+      // a remaining plan. Hold the higher total without guessing a person's name.
+      for(const [date,id] of shared){
+        issues.add('Unassigned labor · verify crew overlap');
+        const row=actual.get(id);
+        let left=row.amount;
+        for(const [key,n] of owed)if(key.startsWith(date+':')&&n>0)left-=n;
+        if(left<=0)continue;
+        for(const [key,plan] of planned){
+          if(plan.project!==p.id||plan.date!==date||!plan.amount)continue;
+          left-=plan.amount;
+          planned.delete(key);
+        }
+        if(left<0){row.amount-=left;row.actual=false;}
+      }
+    }
+    // The number of days in a budget or timeline alone never identifies a team.
+    if(rates.some(e=>Number(e.scheduledDays)>0))issues.add('Payroll day counts need dated crew assignments');
+    for(const v of businessEvents()){
+      const p=getProject(v.jobId);
+      if(v.calendar!=='timeline'||v.done||v.status==='canceled'||!isOwner(p)||!isOpen(p))continue;
+      if((v.through||v.due_date)<today||end&&v.due_date>end)continue;
+      if(![...assigned.get(p.id)||[]].some(date=>covers(v,date)))issues.add('Project timeline needs dated crew assignments');
+    }
+    for(const [id,r] of new Map([...planned,...actual])){
+      const amount=r.amount>0?r.amount:null;
+      events.push({id:'payroll:'+id,kind:'payroll',label:r.name||'Crew',date:r.date,workDate:r.date,amount,
+        actual:!!r.actual,action:amount==null&&!r.actual&&r.action==='visitEdit'?'financialTable':r.action,
+        target:amount==null&&!r.actual&&r.action==='visitEdit'?'payroll':r.target,
+        note:(r.actual?'Recorded':'Planned')+' · workday reserve, payday unconfirmed'});
+    }
+    return {events,issues:[...issues]};
   }
-  function overviewMetrics(q,today,f,visitsToday){
-    const count=f.workRows.length;
-    const workload=f.missingDays?f.missingDays+(f.missingDays===1?' job missing days':' jobs missing days'):count+(count===1?' project':' projects');
-    const active=S.data.clients.filter(clientIsActive);
-    const openAmount=window.HubOutstanding?.()!=null?q.bills.reduce((sum,r)=>sum+r.balance,0):null;
-    const overdue=q.bills.filter(r=>r.due&&r.due<today).length;
-    const kpi=(label,value,hint,action)=>`<button class="activity-stat" type="button" ${action}>
-      <span>${label}</span><strong>${esc(value)}</strong><small>${esc(hint)}</small></button>`;
-    const {value:runway,hint}=runwayLabels(f);
-    return `<div class="activity-metrics">
-      <div class="activity-finances" role="group" aria-label="Runway and approved work" aria-live="polite">
-        ${kpi('Cash runway',runway,hint,'data-action="runwaySettings"')}
-        ${kpi('Approved & scheduled',f.workdays==null?'—':f.workdays+(f.workdays===1?' day':' days'),workload,'data-list="work"')}
-      </div>
-      <div class="activity-operations" role="group" aria-label="Billing, clients and schedule">
-        ${kpi('Open invoices',centsLabel(openAmount),overdue?overdue+' overdue':'Unpaid balance','data-list="bills"')}
-        ${kpi('Clients',active.length,'Active','data-action="activeDirectory"')}
-        ${kpi('Leads',q.leads.length,q.waiting.length?q.waiting.length+' to contact':'All contacted','data-list="leads"')}
-        ${kpi('Today',visitsToday,visitsToday===1?'Appointment':'Appointments','data-calendar-today')}
-      </div>
+
+  // Mirror only the records already read by Operations' owner-scoped Billing
+  // directory. No additional document reads, receipt repairs or payment writes.
+  let overviewDrafts;
+  function syncOverviewDrafts(el){
+    const state=el._opsInline;
+    if(!state||state.owner!==scope())return;
+    const rows=(state.documents?.invoices||[]).filter(r=>r.draft)
+      .map(({id,name,number})=>({id,name,number}));
+    const old=overviewDrafts?.owner===state.owner?overviewDrafts.rows:[];
+    overviewDrafts={owner:state.owner,rows};
+    if(JSON.stringify(old)!==JSON.stringify(rows))updateOverviews();
+  }
+
+  function overviewCollections(d,today,end){
+    const events=[],issues=[],invoices=window.HubOutstanding?.();
+    const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&
+      new Date(v).toISOString().slice(0,10)===v?v:'';
+    const money=n=>Number.isSafeInteger(n)&&n>0?n:null;
+    const rows=d.pipeline||[],byProject=new Map(),links=new Map(),linkedInvoices=new Set();
+    rows.forEach((r,i)=>{
+      if(!r.project_id)return;
+      if(!byProject.has(r.project_id))byProject.set(r.project_id,[]);
+      byProject.get(r.project_id).push(i);
+    });
+
+    // Use the Projects ledger's existing schedule/receipt matching. An invoice
+    // and a receipt are evidence about a collection, never new bank credits.
+    if(!invoices)issues.push('Invoice records unavailable');
+    else for(const p of S.data.projects.filter(isOwner)){
+      const indexes=byProject.get(p.id)||[];
+      const job=window.HubJobTotals?.(p.id);
+      if(!indexes.length&&!job?.checks?.length)continue;
+      for(const c of ledger.projectChecks(p.id)){
+        const index=indexes[c.link?.index];
+        if(index!=null){
+          links.set(index,c);
+          if(c.invoiceId)linkedInvoices.add(c.invoiceId);
+          continue;
+        }
+        if(!c.open||c.invoiceId||!isOpen(p)||!c.estimateId)continue;
+        if(!job?.estimates?.some(e=>e.id===c.estimateId&&e.decision==='Approved'))continue;
+        events.push({id:'milestone:'+p.id+':'+c.key,kind:'collect',label:p.name+' · '+c.label,
+          amount:money(c.open),date:date(c.date),action:'portalTool',target:'financials:'+p.id,
+          note:'Approved · timing unconfirmed'});
+      }
+    }
+
+    // Only confirmed bank availability qualifies. Never use an invoice due
+    // date, check date, included checkbox or payment timestamp as availability.
+    const known=new Map();
+    rows.forEach((r,index)=>{
+      const c=links.get(index),job=r.project_id&&getProject(r.project_id);
+      if(job&&!isOwner(job))return;
+      const status=String(r.status||'').trim();
+      if(![r.client,r.project,r.project_id,r.milestone,r.amount,r.date,r.usableOn,r.action].some(Boolean))return;
+      const id='incoming:'+(r.id||r.checkId||'index:'+index),invoiceId=c?.invoiceId||r.invoiceId;
+      if(invoiceId)linkedInvoices.add(invoiceId);
+      const keys=[r.id&&'row:'+r.id,r.checkId&&'row:'+r.checkId,r.paymentId&&'payment:'+r.paymentId,
+        r.receiptId&&'receipt:'+r.receiptId,r.scheduleKey&&r.project_id&&'job:'+r.project_id+':'+r.scheduleKey].filter(Boolean);
+      const closed=r.reflected===true||/^(paid|cleared|settled|cashed|complete[d]?|cancell?ed|void(?:ed)?)\b/i.test(status);
+      const amount=['string','number'].includes(typeof r.amount)?money(toCents(r.amount)):null;
+      const on=date(r.usableOn),expected=date(r.date);
+      const previous=keys.find(key=>known.has(key));
+      if(previous){
+        const entry=known.get(previous);
+        keys.forEach(key=>known.set(key,entry));
+        // A link can add identifiers to an existing payment. Identical
+        // references collapse; conflicting evidence cannot fund the bridge.
+        if(entry&&(closed||entry.amount!==amount||entry.usable&&on&&entry.usable!==on)){
+          delete entry.usable;
+          entry.note='Check duplicate payment records';
+          issues.push('Duplicate payment reference · verify Incoming Checks');
+        }
+        return;
+      }
+      keys.forEach(key=>known.set(key,null));
+      if(closed){
+        if(r.reflected===true)events.push({id,kind:'collect',label:[job?.name||r.project||r.client||'Check',r.milestone].filter(Boolean).join(' · '),
+          amount,date:expected,index,settled:true,note:'In bank balance'});
+        return;
+      }
+      const received=/^(received|deposited)\b/i.test(status);
+      if(c?.open===0&&!on&&!received)return;
+      const label=[job?.name||r.project||r.client||'Check',r.milestone].filter(Boolean).join(' · ');
+      const late=on?on<today:expected&&expected<today;
+      const uncertain=/\b(returned|bounced|disputed|unconfirmed|delayed|on hold|late)\b/i.test(status);
+      const sameValue=r.usableAmount==null||r.usableAmount===amount;
+      const usable=!!(on&&!late&&!uncertain&&amount&&sameValue&&(!expected||expected<=on));
+      const event={id,kind:'collect',label,amount,date:on||expected,index,section:'checks',action:'openChecks',
+        note:!sameValue?'Amount changed · reconfirm availability':late?'Late · reconfirm timing':usable?'Confirmed availability':received?'Verify bank availability':'Timing unconfirmed'};
+      if(usable)event.usable=on;
+      keys.forEach(key=>known.set(key,event));
+      if(on||expected||received||!/\bsend (?:an? )?invoice\b/i.test(r.action||''))events.push(event);
+      if(!invoiceId&&/\bsend (?:an? )?invoice\b/i.test(r.action||'')){
+        events.push({id:'send:'+id,kind:'send',label,amount,date:date(r.sendOn),
+          action:job?'portalTool':'openChecks',target:job?'invoices:'+job.id:'',note:'Send invoice'});
+      }
+    });
+
+    for(const r of invoices||[]){
+      if(!r.standalone&&!isOwner(getProject(r.projectId)))continue;
+      const sent=window.HubNotices?.sentBefore(r.id);
+      if(sent&&linkedInvoices.has(r.id))continue;
+      const label=[r.name||r.project,r.number?'#'+r.number:'Invoice'].filter(Boolean).join(' · ');
+      events.push({id:'invoice:'+r.id,kind:sent?'collect':'send',label,amount:money(r.balance),
+        date:date(sent?r.due:r.sendOn),action:'openBilling',target:r.id,
+        note:sent?'Payment follow-up':'Verify delivery before sending'});
+    }
+    if(overviewDrafts?.owner===scope())for(const r of overviewDrafts.rows){
+      if(invoices?.some(inv=>inv.id===r.id))continue;
+      events.push({id:'draft:'+r.id,kind:'send',label:[r.name,r.number].filter(Boolean).join(' · '),
+        amount:null,date:'',note:'Review draft',action:'operationsLink',target:'opsEstimateImport',
+        billTab:'invoices',billId:r.id});
+    }
+    return {events,issues};
+  }
+
+  // Only the bank snapshot is starting cash. All projections use integer cents.
+  const planMoney=v=>v==null||String(v).trim()===''||!Number.isSafeInteger(toCents(v))?null:toCents(v);
+  const planSpend=e=>['bill','expense','materials','payroll'].includes(e.kind);
+  const planSum=rows=>rows.reduce((n,r)=>n+r.amount,0);
+  function datedPlan(today,events,cash,floor,bridge){
+    const cutoff=bridge||offset(today,6);
+    const days=new Map();
+    const at=date=>{
+      if(!days.has(date))days.set(date,{date,pay:[],deposits:0});
+      return days.get(date);
+    };
+    at(today);
+    for(const e of events){
+      if(e.settled||e.pending||e.amount==null)continue;
+      if(planSpend(e)&&e.date)at(e.date<today?today:e.date).pay.push(e);
+      if(e.kind==='collect'&&e.usable>=today)at(e.usable).deposits+=e.amount;
+    }
+    const timeline=[...days.values()].sort((a,b)=>a.date.localeCompare(b.date));
+    let balance=cash,outgo=0,low=cash,lowDate=today,short='',breach='',runway=0;
+    const covered=new Map();
+    const work=new Set(events.filter(e=>e.kind==='payroll'&&e.date&&e.date>=today&&!e.settled).map(e=>e.workDate));
+    const missing=events.filter(e=>planSpend(e)&&!e.settled&&e.date&&e.amount==null).sort((a,b)=>a.date.localeCompare(b.date))[0];
+    // Debit the entire day before crediting the bank. Coverage includes prior unpaid bills.
+    for(const day of timeline){
+      const outgoing=planSum(day.pay);
+      outgo+=outgoing;
+      balance-=outgoing;
+      day.trough=balance;
+      if(balance<0&&!breach)breach=day.date;
+      if(day.date<=cutoff){
+        if(balance<low){low=balance;lowDate=day.date;}
+        if(balance<0&&!short)short=day.date;
+      }
+      if(!breach&&work.has(day.date)&&(!missing||missing.date>day.date))runway++;
+      for(const bill of day.pay.filter(e=>e.kind==='bill')){
+        const first=timeline.find(d=>d.date<day.date&&d.funded>=outgo);
+        covered.set(bill.id,{due:day.date,first:cash>=outgo?today:first?.date||'',gap:Math.max(0,-balance)});
+      }
+      balance+=day.deposits;
+      day.close=balance;
+      day.funded=balance+outgo;
+    }
+    for(const bill of covered.values()){
+      if(bill.gap)bill.recovery=timeline.find(d=>d.date>=bill.due&&d.close>=0)?.date;
+    }
+    // A transfer is made after today's outflows and cleared deposits. Protect
+    // the floor at every later pre-deposit minimum, not just at closing time.
+    let future=Infinity;
+    for(let i=timeline.length-1;i>=0;i--){
+      const day=timeline[i];
+      day.room=floor==null?null:Math.max(0,Math.min(day.close,future)-floor);
+      future=Math.min(future,day.trough);
+    }
+    const earliest=timeline.find(d=>d.room>0);
+    return {timeline,covered,low,lowDate,cutoff,short,breach,runway,work:work.size,lastWork:[...work].sort().pop(),missing,earliest};
+  }
+  function overviewPlan(d,today,events,issues,end){
+    const o=d.overview||{},warn=[...issues];
+    const read=(i,key)=>{
+      const stamp=o[key+'At'],ms=Date.parse(stamp),v=planMoney(d.balances[i]);
+      if(!Number.isFinite(ms)||ms>Date.now()+60000||v==null||
+          o[key+'Snapshot']!=null&&v!==planMoney(o[key+'Snapshot']))return null;
+      if(Date.now()-ms>86400000)warn.unshift((i?'Personal':'Business')+' balance is over 24 hours old');
+      return v;
+    };
+    const business=read(0,'business'),personal=read(1,'personal');
+    const pending=events.filter(e=>e.pending&&planSpend(e));
+    const extra=planMoney(o.pending),flight=planMoney(o.inFlight);
+    const cash=business==null||extra==null||pending.some(e=>e.amount==null)||o.transferPending&&flight==null?
+      null:business-extra-planSum(pending)-(o.transferPending?flight:0);
+    const floor=o.floorSet||Number(d.reserve)>0?planMoney(d.reserve):null;
+    const bridge=events.filter(e=>e.kind==='collect'&&!e.settled&&e.usable>=today&&e.amount>0)
+      .map(e=>e.usable).sort()[0]||'';
+    const personalBills=events.filter(e=>e.kind==='personal'&&!e.projected&&!e.settled);
+    const bills=personalBills.some(e=>e.amount==null)?null:planSum(personalBills);
+    const living=d.living.filter(r=>r.include!==false&&planMoney(r.amount)!=null);
+    const spend=planMoney(o.spending)??(living.length?living.reduce((s,r)=>s+planMoney(r.amount),0):null);
+    const buffer=planMoney(o.buffer);
+    const need=[bills,personal,spend,buffer].includes(null)?null:Math.max(0,bills+spend+buffer-personal);
+    const active=events.filter(e=>planSpend(e)&&!e.pending&&!e.settled);
+    const incomplete=active.some(e=>!e.date||e.amount==null);
+    const plan=cash==null?null:datedPlan(today,events,cash,floor,bridge);
+    const capacity=!plan||floor==null?null:plan.earliest?.room??0;
+    const remaining=need==null||flight==null?null:Math.max(0,need-flight);
+    const transfer=remaining==null||capacity==null?null:Math.min(remaining,capacity);
+    const full=remaining>0&&plan?.timeline.find(day=>day.room>=remaining);
+    const after=transfer==null?null:personal+transfer+flight;
+    const personalState=value=>value==null||bills==null?null:{
+      reserved:Math.max(0,Math.min(value,bills)),gap:Math.max(0,bills-value),
+      spendable:buffer==null?null:Math.max(0,value-bills-buffer)
+    };
+    return {business,personal,bridge,plan,cash,floor,flight,spend,buffer,need,remaining,bills,capacity,transfer,
+      full,now:personalState(personal),after:personalState(after),incomplete,events,warn:[...new Set(warn)],end};
+  }
+
+  const foAmount=n=>n==null?'Verify amount':D.display(n).replace(/\.00$/,'');
+  const foDay=date=>date?format(date,{month:'short',day:'numeric'}):'Needs a date';
+  const foStamp=value=>new Date(value).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  const foButton=(key,title,attrs='')=>`<button type="button" data-fo="${key}" ${attrs}>${title}</button>`;
+  function overviewState(el){
+    const d=FD.data;
+    if(el._fo?.owner!==scope()||el._fo.data!==d){
+      el._fo={owner:scope(),data:d,page:0,what:new Set(),open:new Set()};
+    }
+    return el._fo;
+  }
+  function overviewModel(today){
+    const d=FD.data,collections=overviewCollections(d,today);
+    const last=collections.events.reduce((date,e)=>e.usable>date?e.usable:date,today);
+    const end=[offset(today,29),offset(last,7)].sort().pop();
+    const bills=overviewBills(d,today,end),crew=overviewCrew(today,end);
+    const events=[...bills.events,...crew.events,...collections.events];
+    const issues=[...bills.issues,...crew.issues,...collections.issues];
+    return overviewPlan(d,today,events,issues,end);
+  }
+  function overviewWhatIf(state,m,today){
+    const selected=m.events.filter(e=>e.kind==='collect'&&state.what.has(e.id)&&!e.settled&&!e.usable);
+    if(!selected.length)return 'Checked items affect this preview only.';
+    if(m.cash==null)return 'Confirm the bank balance first.';
+    const preview=selected.filter(e=>e.date>=today&&e.amount>0).map(e=>({...e,usable:e.date}));
+    if(!preview.length)return 'What-if needs a future date and an amount.';
+    const after=datedPlan(today,m.events.concat(preview),m.cash,m.floor,m.bridge);
+    return 'What-if cushion '+foAmount(after.low)+' · '+foAmount(planSum(preview))+' assumed on expected dates. Base unchanged.';
+  }
+  function overviewHTML(el,today){
+    if(typeof FD==='undefined'||S.mode==='signed-out')return 'Financial data unavailable.';
+    const state=overviewState(el),d=FD.data,o=d.overview||{},m=state.model=overviewModel(today);
+    const {plan,cash,events,bridge,need,after,now,capacity,transfer}=m;
+    // A dashboard sort or background sync must never redirect a click to another row.
+    state.refs=new Map(m.events.map(e=>{
+      const [key,i]=e.index!=null?['pipeline',e.index]:(e.path||'').split('.');
+      return [e,d[key]?.[i]];
+    }));
+    const start=offset(today,state.page*7),last=offset(start,6);
+    const days=Array.from({length:7},(_,i)=>offset(start,i));
+    const step=bridge?'Before deposit':'Next 7 days';
+    const activity=e=>e.kind==='send'?'Send':e.kind==='collect'?'Collect':'Pay';
+    const settled=events.filter(e=>e.settled);
+    const sorted=events.filter(e=>!e.settled).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||activity(a).localeCompare(activity(b)));
+    const type=e=>e.kind==='personal'?'Personal bill':e.kind==='payroll'?'Payroll':e.kind==='materials'?'Materials':e.kind==='bill'?'Bill':activity(e);
+    const late=sorted.filter(e=>e.date&&e.date<today&&!e.pending);
+    const missing=sorted.filter(e=>!e.date&&!e.pending);
+    const checks=sorted.filter(e=>e.kind==='collect'&&!e.id.startsWith('invoice:'));
+    const invoices=sorted.filter(e=>e.kind==='send'||e.id.startsWith('invoice:'));
+    const action=(e,body)=>{
+      const meta=`data-entry="${events.indexOf(e)}" title="${esc([type(e),e.label,foDay(e.date),foAmount(e.amount),e.note].filter(Boolean).join(' · '))}"`;
+      if(e.path||e.index!=null)return foButton('source',body,meta);
+      return `<button type="button" ${meta} data-action="${esc(e.action||'financialTable')}" data-id="${esc(e.target||'bills')}" ${e.billId?'data-bill-tab="invoices" data-bill-id="'+esc(e.billId)+'"':''}>${body}</button>`;
+    };
+    const cover=e=>{
+      if(e.kind!=='bill'||!e.date||e.amount==null||e.pending)return '';
+      const c=plan?.covered.get(e.id);
+      if(!c)return 'Check balance';
+      if(c.gap)return foAmount(c.gap)+' gap · '+(c.recovery?'After funds '+foDay(c.recovery):'No cover date');
+      return 'Can cover '+(c.first===today?'today':foDay(c.first||c.due));
+    };
+    const note=e=>e.pending?'Bank pending':e.kind==='bill'?cover(e):e.kind==='collect'?
+      (e.usable?'Usable':e.date<today?'Follow up':'Unconfirmed'):e.kind==='payroll'?(e.actual?'Recorded payroll':'Payroll reserve'):e.kind==='materials'?'Materials':'';
+    const symbol=path=>`<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+    const icons={
+      forecast:symbol('M3 5h18v15H3zM7 3v4m10-4v4M3 10h18M7 14h3m4 0h3M7 17h3'),
+      checks:symbol('M3 5h18v14H3zM6 9h4m-4 6h5m2-2 2 2 3-4'),
+      invoices:symbol('M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4'),
+      warning:symbol('M12 3 2 21h20L12 3ZM12 10v4m0 3v.1'),
+      balances:symbol('M3 7h5m4 0h9M3 17h9m4 0h5M8 5h4v4H8zM12 15h4v4h-4z')
+    };
+    const disclosure=(key,label,content,count)=>`<details data-fo-list="${key}" ${state.open.has(key)?'open':''}><summary>${icons[key]||''}<span>${label}</span>${count!=null?'<b>'+count+'</b>':''}</summary>${content}</details>`;
+    const urgent=e=>plan?.covered.get(e.id)?.gap||e.amount==null;
+    const item=e=>{
+      const sub=note(e);
+      return `<div class="fo-chip" data-flow="${activity(e)}" ${urgent(e)?'data-gap':''}>
+        ${action(e,`<span>${activity(e)}</span><strong>${foAmount(e.amount)}</strong><b>${esc(e.label)}</b>${sub?'<small>'+esc(sub)+'</small>':''}`)}
+      </div>`;
+    };
+    const dayCell=date=>{
+      const entries=sorted.filter(e=>e.kind!=='personal'&&!e.pending&&e.date===date).sort((a,b)=>Number(planSpend(b))-Number(planSpend(a)));
+      // Keep the original order and leave every gap and unpriced item in view.
+      const visible=entries.length>3?Math.max(2,entries.findLastIndex(urgent)+1):entries.length;
+      const extra=entries.length-visible;
+      const more=extra?disclosure('day-'+date,`<span class="fo-more">${extra} more</span><span class="fo-less">Show less</span>`,entries.slice(visible).map(item).join('')):'';
+      return `<div class="fo-day" ${date===today?'aria-current="date"':''}><time datetime="${date}"><span>${format(date,{weekday:'short'})}</span><b>${Number(date.slice(-2))}</b></time>
+        <div>${entries.slice(0,visible).map(item).join('')||'<span class="fo-quiet" aria-label="No items">—</span>'}${more}</div></div>`;
+    };
+    const rows=(items,what=false)=>items.map(e=>{
+      const checkable=what&&e.index!=null&&!e.usable&&e.date>=today&&e.amount>0;
+      const toggle=checkable?`<label class="fo-what"><input type="checkbox" data-fo-what="${events.indexOf(e)}" aria-label="What if ${esc(e.label)} clears on the expected date" ${state.what.has(e.id)?'checked':''}>What if</label>`:'';
+      const info=[type(e),e.settled?'':e.date?(e.kind==='bill'?'Due ':'')+foDay(e.date):'Needs a date',cover(e),e.note].filter(Boolean).join(' · ');
+      return `<div class="fo-row">${action(e,'<span>'+esc(e.label)+'<small>'+esc(info)+'</small></span><b>'+foAmount(e.amount)+'</b>')}${toggle}</div>`;
+    }).join('');
+    const banked=filtered=>filtered.length?'<p>Already reflected in the bank</p>'+rows(filtered):'';
+    const metric=(label,value,sub,flag='')=>`<div class="fo-stat" ${flag}><span>${label}</span><strong>${value}</strong><small>${sub}</small></div>`;
+    const attention=m.warn.slice();
+    if(m.business==null)attention.push('Confirm business balance');
+    if(m.personal==null)attention.push('Confirm personal checking');
+    if(planMoney(o.pending)==null)attention.push('Verify pending withdrawals');
+    if(m.floor==null)attention.push('Set business floor');
+    if(m.spend==null)attention.push('Set spending target');
+    if(m.buffer==null)attention.push('Set personal buffer');
+    if(m.flight==null)attention.push('Verify transfers in flight');
+    if(m.incomplete)attention.push('Undated or unpriced costs excluded from the forecast');
+    if(m.bills==null)attention.push('Verify personal bills');
+    if(events.some(e=>e.pending&&e.amount==null))attention.push('Verify pending amounts');
+    const base=plan?foAmount(plan.low):'—';
+    const runway=!plan?'—':plan.work?plan.runway+' of '+plan.work:'—';
+    const source=plan?foStamp(o.businessAt)+(cash!==m.business?' · '+foAmount(m.business-cash)+' pending':''):'Update balances';
+    const bridgeSum=planSum(checks.filter(e=>e.usable===bridge&&bridge));
+    const first=plan?.earliest;
+    const ready=m.remaining===0?'No new transfer needed':first?(first.date===today?'Today':'After '+foDay(first.date)+' clears'):'No room above floor';
+    const reserved=s=>s?foAmount(s.reserved)+' reserved'+(s.gap?' · '+foAmount(s.gap)+' short':''):'Verify bills';
+    const hold=m.flight>0?foAmount(m.flight)+' in flight · excluded from spendable':'';
+    const forecastEnd=plan?.timeline.at(-1)?.date||m.end;
+    const review=attention.length||plan?.breach;
+    const full=m.full&&m.remaining>capacity?'Full need after '+foDay(m.full.date)+' clears':'';
+    const weekHasEntries=sorted.some(e=>e.kind!=='personal'&&!e.pending&&e.date>=start&&e.date<=last);
+    const columns=['Date','Pay first','Before funds','Usable','Close'];
+    const details=plan?`<table class="fo-ledger" aria-label="Dated cash forecast">
+      <thead><tr>${columns.map(label=>'<th scope="col">'+label+'</th>').join('')}</tr></thead>
+      <tbody>${plan.timeline.map(day=>`<tr ${day.trough<0?'data-gap':''}><th scope="row">${foDay(day.date)}</th>${
+        [planSum(day.pay),day.trough,day.deposits,day.close].map((n,i)=>`<td data-label="${columns[i+1]}">${foAmount(n)}</td>`).join('')
+      }</tr>`).join('')}</tbody></table>`:'';
+    const breakdown=[['Business floor',m.floor],['Personal checking',m.personal],['Personal bills',m.bills],['Spending target',m.spend],['Personal buffer',m.buffer]];
+    const transferGap=transfer!=null&&m.remaining>transfer?foAmount(m.remaining-transfer)+' transfer shortfall':'';
+    const warning=[plan?.breach?'First shortfall '+foDay(plan.breach):'',attention.length?'Conditional forecast':''].filter(Boolean).join(' · ');
+    const watchLabel=(full,short)=>'<span class="fo-wide">'+full+'</span><span class="fo-brief">'+short+'</span>';
+    const watch=review||late.length||missing.length?`<div class="fo-watch">
+      ${review?`<div class="fo-warning">${icons.warning}<div><b>${esc(warning)}</b>${attention.length?'<small>'+esc(attention[0])+'</small>':''}</div></div>`:''}
+      ${late.length?disclosure('late',watchLabel('Past due &amp; follow-up','Past due'),rows(late),late.length):''}
+      ${missing.length?disclosure('missing',watchLabel('Needs a date','Undated'),rows(missing),missing.length):''}
+      ${attention.length?disclosure('verify',watchLabel('Review inputs','Inputs'),'<ul>'+attention.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>',attention.length):''}
+    </div>`:'';
+    return `<div class="fo-summary">
+      ${metric('Cushion',base,plan?'Low '+foDay(plan.lowDate)+(plan.short?' · First shortfall '+foDay(plan.short):' · '+step):'Waiting for cash balance',plan?.short?'data-gap':'')}
+      ${metric('Cash available now',cash==null?'—':foAmount(cash),source)}
+      ${metric('Bridge date',bridge?foDay(bridge):'No confirmed bridge date',bridge?foAmount(bridgeSum)+' usable · '+format(bridge,{weekday:'long'}):'Next 7 days',bridge?'':'data-empty')}
+      ${metric('Payroll runway',runway,!plan?'Confirm cash first':plan.work?'Workdays to '+foDay(plan.lastWork)+(plan.missing?' · Verify costs':''):'No dated crew in window')}
+    </div>
+    ${watch}
+    <div class="fo-main">
+      <section class="fo-week" aria-label="Weekly financial calendar">
+        <div class="fo-line"><h4>${state.page?'Week of '+foDay(start):'Next 7 days'} ${state.page?'':'<small>'+foDay(today)+' – '+foDay(last)+'</small>'}</h4>
+          <div class="fo-nav">${foButton('back',symbol('m15 6-6 6 6 6'),'aria-label="Previous week"')+foButton('today','Today')+foButton('next',symbol('m9 6 6 6-6 6'),'aria-label="Next week"')}</div>
+        </div>
+        ${weekHead(days,dayCell)}
+        ${weekHasEntries?'':'<p class="fo-empty">No items dated for this week</p>'}
+      </section>
+      <section class="fo-owner" aria-label="Pay Alex">
+        <div class="fo-line"><h4>Pay Alex <small>Planning only</small></h4>${foButton('balances',icons.balances+'Balances &amp; inputs')}</div>
+        <div class="fo-split">
+          <div class="fo-offer">
+            ${metric(attention.length?'Conditional transfer':'Suggested transfer',transfer==null?'—':foAmount(transfer),transfer==null?'Complete inputs':ready+(capacity!=null&&capacity!==transfer?' · '+foAmount(capacity)+' available':''))}
+            ${transferGap?'<b class="fo-short">'+transferGap+'</b>':''}
+            ${full?'<small>'+full+'</small>':''}
+          </div>
+          ${metric('Personal transfer needed',need==null?'—':foAmount(need),m.personal==null?'Update checking':reserved(now))}
+          ${metric('Spendable now',now?.spendable==null?'—':foAmount(now.spendable),after?'After arrival '+foAmount(after.spendable)+' · '+reserved(after):'After bills and buffer')}
+        </div>
+        ${hold?'<small class="fo-hold">'+hold+'</small>':''}
+        ${disclosure('breakdown','Transfer breakdown','<dl>'+breakdown.map(([name,n])=>`<div><dt>${name}</dt><dd>${n==null?'Unconfirmed':foAmount(n)}</dd></div>`).join('')+'</dl>')}
+      </section>
+    </div>
+    <div class="fo-drawers">
+      ${disclosure('forecast','Dated forecast',`<p>Known commitments through ${foDay(forecastEnd>m.end?forecastEnd:m.end)}. Monthly bills through ${foDay(m.end)}. Crew pay is reserved on workdays because pay dates are unconfirmed. Outflows precede deposits.</p>${details}${rows(sorted.filter(e=>planSpend(e)||e.kind==='personal'))+banked(settled.filter(planSpend))}`)}
+      ${disclosure('checks','Incoming Checks','<p data-fo-result>'+esc(overviewWhatIf(state,m,today))+'</p>'+rows(checks,true)+banked(settled.filter(e=>e.kind==='collect'))+button('Manage checks','openChecks'),checks.length)}
+      ${disclosure('invoices','Invoices',rows(invoices)+button('Open billing','openBilling'),invoices.length)}
     </div>`;
+  }
+  const foLocalTime=value=>{
+    const d=new Date(value);
+    if(!Number.isFinite(+d))return '';
+    return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  };
+  function editOverview(el,event){
+    const state=overviewState(el),d=state.data,o=d.overview||{},model=state.model;
+    const path=event?.index!=null?'pipeline.'+event.index:event?.path;
+    const [key,i]=(path||'').split('.'),row=key&&d[key]?.[i];
+    if(event&&(!row||state.refs?.get(event)!==row)){
+      status('Worksheet changed. Reopen the item.',true);paintOverview(el);return;
+    }
+    const modal=document.createElement('dialog');
+    modal.className='ops-dialog fo-edit';
+    const val=(name,label,v,options='')=>`<label>${label}<input type="number" step="0.01" inputmode="decimal" name="${name}" value="${esc(v??'')}" ${options}></label>`;
+    const flag=(name,text,on)=>`<label class="fo-tick"><input type="checkbox" name="${name}" ${on?'checked':''}>${text}</label>`;
+    const date=(name,label,v)=>`<label>${label}<input type="date" name="${name}" value="${esc(v||'')}"></label>`;
+    const bank=(name,title,index)=>`<div>${val(name,title,o[name+'At']||d.balances[index]?d.balances[index]:'')}
+      <label>As of<input type="datetime-local" name="${name}At" value="${foLocalTime(o[name+'At'])}" max="${foLocalTime(Date.now())}"></label></div>`;
+    const balanceValues=()=>JSON.stringify([d.overview,d.balances,d.reserve,d.living]);
+    const before=row?JSON.stringify(row):balanceValues();
+    const current=()=>scope()===state.owner&&S.mode!=='signed-out'&&FD.data===d&&!document.querySelector('.fd-root[inert]')&&
+      (row?d[key]?.[i]===row&&JSON.stringify(row)===before:balanceValues()===before);
+    const check=key==='pipeline',monthly=row&&row.day&&!row.dueDate&&!row.date;
+    const fields=row?`<p>${foAmount(event.amount)} · ${esc(event.note||foDay(event.date))}</p>
+      ${check?date('usableOn','Confirmed usable date',row.usableOn)+
+        '<p>Use the bank availability date. Clear it if timing is uncertain. A past date needs reconfirmation.</p>'+
+        flag('reflected','Already included in the bank balance',row.reflected):
+        (monthly?'<p>Monthly due day '+esc(row.day)+' · Edit in Bills</p>':date('dueDate','One-time due date',row.dueDate||row.date))+
+        (key==='personal'||event.projected?'':flag('pending','Already sent, not yet reflected by the bank',row.pending))+
+        (['materials','other'].includes(key)?flag('paid','Already reflected by the bank',row.paid):'')}
+      <button type="button" data-record>Open ${check?'Incoming Checks':event.section==='bills'?'Bills':'Expenses'} ↗</button>`:
+      `<p>Use available balances, including cleared transactions. Enter 0 when none. A blank field stays unconfirmed.</p>
+      ${bank('business','Business checking',0)}
+      <div>${val('pending','Other pending outflows',o.pending,'min="0"')+val('floor','Business cash floor',model.floor==null?'':d.reserve,'min="0"')}</div>
+      <p>Exclude bills and expenses marked pending here and the transfer below. Mark posted bills paid in Bills.</p>
+      ${bank('personal','Personal checking',1)}
+      <div>${val('spending','Spending target',o.spending,'min="0" placeholder="Use living expenses"')+val('buffer','Personal buffer',o.buffer,'min="0"')}</div>
+      <div>${val('inFlight','Transfer in flight',o.inFlight,'min="0"')+flag('transferPending','Not yet deducted from business checking',o.transferPending)}</div>
+      <p>When it arrives, update checking and clear the in-flight amount to 0. This plan never moves money.</p>`;
+    modal.innerHTML=`<form><h2>${esc(event?.label||'Balances & planning')}</h2>${fields}
+      <small role="alert"></small><footer><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></footer></form>`;
+    const form=modal.querySelector('form'),inputs=form.elements,alert=modal.querySelector('[role=alert]');
+    const close=()=>modal.close();
+    const stop=S.on(()=>{if(scope()!==state.owner)close();});
+    modal.onclose=()=>{stop?.();modal.remove();};
+    form.querySelector('[data-cancel]').onclick=close;
+    if(row){
+      form.querySelector('[data-record]').onclick=()=>{
+        if(!current()){alert.textContent='Records changed. Reopen this item.';return;}
+        close();
+        const widget=window.OpenHubFinancials?.(check?'checks':event.section==='bills'?'bills':'materials');
+        const selector='[data-fd-path="'+(check?'pipeline.'+i+'.amount':path)+'"]';
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          const input=widget?.querySelector(selector);
+          input?.scrollIntoView({block:'center'});input?.focus({preventScroll:true});
+        }));
+      };
+    }else for(const name of ['business','personal']){
+      inputs[name].oninput=()=>{inputs[name+'At'].value=inputs[name].value?foLocalTime(Date.now()):'';};
+    }
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(!current()){alert.textContent='Records changed. Reopen to review the latest values.';return;}
+      const value=name=>inputs[name].value===''?null:Number(inputs[name].value);
+      if(row){
+        if(check){
+          const on=inputs.usableOn.value;
+          if(!inputs.reflected.checked&&on&&(on<businessDate()||row.date&&on<row.date)){
+            alert.textContent='Confirm a current or future date on or after the expected check.';return;
+          }
+          row.reflected=inputs.reflected.checked;
+          row.usableOn=row.reflected?'':on;
+          row.usableAmount=row.usableOn?planMoney(row.amount):null;
+        }else{
+          if(inputs.pending?.checked&&inputs.paid?.checked){alert.textContent='Choose pending or already reflected.';return;}
+          if(inputs.dueDate)row.dueDate=inputs.dueDate.value;
+          if(inputs.pending)row.pending=inputs.pending.checked;
+          if(inputs.paid)row.paid=inputs.paid.checked;
+        }
+      }else{
+        const next={...o};
+        for(const name of ['pending','buffer','spending','inFlight'])next[name]=value(name);
+        next.transferPending=inputs.transferPending.checked&&next.inFlight>0;
+        for(const name of ['business','personal']){
+          const amount=value(name),stamp=inputs[name+'At'].value;
+          if((amount!=null)!==!!stamp||amount==null&&o[name+'At']){
+            alert.textContent='Enter the balance with its timestamp. Use 0 for a zero balance.';return;
+          }
+          if(stamp){
+            next[name+'At']=new Date(stamp).toISOString();
+            next[name+'Snapshot']=amount;
+          }
+        }
+        if(value('business')!=null)d.balances[0]=value('business');
+        if(value('personal')!=null)d.balances[1]=value('personal');
+        if(value('floor')!=null){d.reserve=value('floor');next.floorSet=true;}
+        d.overview=next;
+      }
+      close();FD.save();FD.refresh();
+    };
+    document.body.append(modal);modal.showModal();
+  }
+  function paintOverview(el){
+    const host=el.querySelector('[data-fo-body]');
+    if(!host)return;
+    try{host.innerHTML=overviewHTML(el,businessDate());}
+    catch(error){host.textContent='Forecast unavailable. Check worksheet inputs.';console.error(error);}
+  }
+  function bindOverview(el){
+    const host=el.querySelector('[data-fo-body]');
+    host.addEventListener('toggle',e=>{
+      const key=e.target.dataset.foList;
+      if(!key||!e.target.isConnected)return;
+      const state=overviewState(el);
+      if(e.target.open)state.open.add(key);else state.open.delete(key);
+    },true);
+    host.onclick=e=>{
+      const b=e.target.closest('[data-fo]');
+      if(!b||!host.contains(b))return;
+      const state=overviewState(el);
+      if(!state.model||document.querySelector('.fd-root[inert]'))return;
+      switch(b.dataset.fo){
+        case 'balances':return editOverview(el);
+        case 'source':return editOverview(el,state.model.events[+b.dataset.entry]);
+        case 'back':state.page--;break;
+        case 'next':state.page++;break;
+        case 'today':state.page=0;break;
+      }
+      paintOverview(el);
+      host.querySelector('[data-fo="'+b.dataset.fo+'"]')?.focus({preventScroll:true});
+    };
+    host.onchange=e=>{
+      if(!e.target.matches('[data-fo-what]'))return;
+      const s=overviewState(el),row=s.model?.events[e.target.dataset.foWhat];
+      if(!row)return;
+      if(e.target.checked)s.what.add(row.id);else s.what.delete(row.id);
+      host.querySelector('[data-fo-result]').textContent=overviewWhatIf(s,s.model,businessDate());
+    };
+    paintOverview(el);
+  }
+  window.addEventListener('hub-project-wages',()=>{
+    for(const el of document.querySelectorAll('.ops-root[data-ops-type=opsToday]'))paintOverview(el);
+  });
+  function weekHead(days,cell,lead=''){
+    return `<div class="cal-clock-head">${lead}${days.map(cell).join('')}</div>`;
   }
 
   // Only the chosen town's public coordinates leave this widget. No
@@ -2678,7 +3346,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         <path d="M0 1Q150 27 300 1" stroke="#63837a" stroke-width=".8"/>
       </svg>${bulbs}</span>`;
     }).join('');
-    return `<div class="holiday-strand" aria-hidden="true">${swags}</div>`;
+    return `<span class="holiday-strand" aria-hidden="true">${swags}</span>`;
   }
   const motionAllowed=()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   function calendarCue(kind){
@@ -2923,8 +3591,8 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         ${isTime?'':clockBlocks(on(d).filter(e=>e.start),first,(r,style)=>chip(r,d,style))}</div>`;
       };
       return `<div class="cal-hours" data-span="${size}"><div class="cal-clock" style="--cols:${size}">
-        <div class="cal-clock-head"><span>Daily</span>${days.map(d=>`<div><button type="button" data-open-day="${d}" ${timeAction(d)} ${d===today?'aria-current="date"':''}>${esc(format(d,{weekday:'short',day:'numeric'}))}</button>
-          ${on(d).filter(r=>!r.start).map(r=>chip(r,d)).join('')}${isTime?`<div class="time-entries" data-shifts="${d}"></div>`:''}</div>`).join('')}</div>
+        ${weekHead(days,d=>`<div><button type="button" data-open-day="${d}" ${timeAction(d)} ${d===today?'aria-current="date"':''}>${esc(format(d,{weekday:'short',day:'numeric'}))}</button>
+          ${on(d).filter(r=>!r.start).map(r=>chip(r,d)).join('')}${isTime?`<div class="time-entries" data-shifts="${d}"></div>`:''}</div>`,'<span>Daily</span>')}
         <div class="cal-clock-grid"><div>${hours.map(n=>`<div class="cal-hour-label">${time(hh(n)).replace(':00','')}</div>`).join('')}</div>${days.map(col).join('')}</div>
       </div></div>`;
     };
@@ -3192,7 +3860,9 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
   document.addEventListener('keydown',e=>{
     if(!e.altKey||e.key.toLowerCase()!=='p'||e.repeat||e.ctrlKey||e.metaKey||e.shiftKey||e.defaultPrevented)return;
     if(e.target.closest?.('input,select,textarea,[contenteditable=true]')||document.querySelector('dialog[open]'))return;
-    const launch=Array.from(document.querySelectorAll('.operator-mast .purchase-register')).find(b=>b.getClientRects().length&&!b.closest('[inert]'));
+    const buttons=Array.from(document.querySelectorAll('.operator-mast .purchase-register,.jd-overview .purchase-register'))
+      .filter(b=>b.getClientRects().length&&!b.closest('[inert]'));
+    const launch=buttons.find(b=>b.closest('.widget.active-widget'))||buttons[0];
     if(launch){e.preventDefault();launch.click();}
   });
   let registerCount=0;
@@ -3299,9 +3969,9 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
   const directoryOrder=new Intl.Collator(undefined,{numeric:true});
   function quickTools(box){
     const actions={
-      clients:['New Client','newClient'],leads:['New Lead','addLead'],projects:['New Project','newProject'],
+      clients:['New Client','newClient'],active:['New Client','newClient'],leads:['New Lead','addLead'],projects:['New Project','newProject'],
       estimates:['New Estimate','quickDocument'],invoices:['New Invoice','quickDocument'],
-      changes:['New Change Order','quickDocument'],receipts:['New Receipt','quickDocument']
+      changes:['New Change Order','quickDocument'],payments:['Record Payment','quickPayment'],receipts:['New Receipt','quickDocument']
     };
     const head=box.querySelector('.quick-head'),input=head.querySelector('input');
     const find=document.createElement('div');
@@ -3315,9 +3985,86 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     return tab=>{
       const [title,action]=actions[tab];
       add.lastElementChild.textContent=title;add.dataset.action=action;
-      if(action==='quickDocument')add.dataset.billTab=tab;
+      if(action==='quickDocument')add.dataset.billTab=tab;else delete add.dataset.billTab;
     };
   }
+  // Client Processing reads the same phase (including manual overrides) as
+  // the project rail. Never click a milestone or perform a billing action here.
+  function processingProjects(clientId){
+    const jobs=S.data.projects.filter(p=>isOwner(p)&&p.client_id===clientId&&p.status!=='archived');
+    const open=jobs.filter(isOpen);
+    return open.length?open:jobs;
+  }
+  function routableProject(p){
+    // The portal uses a colon-delimited route. Do not dispatch a partial ID.
+    return typeof p?.id==='string'&&!!p.id.trim()&&!p.id.includes(':')&&getProject(p.id)===p&&
+      ['lead','walkthrough','estimating','review','active','complete','completed'].includes(p.status);
+  }
+  function processingView(p){
+    const phase=jobInfo(p).phaseIndex;
+    switch(phase){
+      case 0:return p.next_action_due||openMeeting(p.client_id)?'notes':'schedule';
+      case 1:return 'estimates';
+      case 2:{
+        const docs=window.HubJobTotals?.(p.id);
+        return docs?.invoiceCount||docs?.estimates?.some(e=>e.decision!=='Declined')?'invoices':'estimates';
+      }
+      case 3:return 'payments';
+      case 4:return 'materials';
+      case 5:return 'notes';
+      case 6:return 'invoices';
+      case 7:return 'receipts';
+    }
+  }
+  function processActive(id){
+    const owner=scope(),client=S.data.clients.find(c=>c.id===id);
+    if(!id||!client||!clientIsActive(client)||quickView.owner!==owner)throw Error('Reopen Active to refresh this client.');
+    const jobs=processingProjects(id);
+    const open=projectId=>{
+      if(scope()!==owner||!S.data.clients.some(c=>c.id===id&&clientIsActive(c)))return;
+      const p=processingProjects(id).find(p=>p.id===projectId);
+      if(!routableProject(p)){
+        revealClient(id,0);
+        status('Open the client’s project list to check the project details.');
+        return;
+      }
+      const view=processingView(p);
+      if(view)window.OpsWidgets.openProject(projectId,view);
+      else revealClient(id,0);
+    };
+    if(jobs.length<2)return open(jobs[0]?.id);
+
+    const picker=document.createElement('dialog');
+    picker.className='ops-dialog quick-project-picker';
+    picker.setAttribute('aria-label','Choose a project for '+client.name);
+    picker.innerHTML=`<h2>${esc(client.name||'Client')}</h2><p>Choose a project</p>
+      ${jobs.map((p,i)=>`<button type="button" data-choice="${i}"><span>${esc(p.name||'Untitled project')}${p.address?'<small>'+esc(p.address)+'</small>':''}</span><b>${routableProject(p)?esc(jobInfo(p).stage):'Review project'}</b></button>`).join('')}
+      <footer><button type="button" data-cancel>Cancel</button></footer>`;
+    picker.onclick=e=>{
+      const b=e.target.closest('button');
+      if(!b)return;
+      picker.close();
+      if(b.hasAttribute('data-choice'))open(jobs[Number(b.dataset.choice)]?.id);
+    };
+    const stop=S.on(()=>{if(owner!==scope())picker.close();});
+    picker.onclose=()=>{stop?.();picker.remove();};
+    document.body.append(picker);picker.showModal();
+  }
+  // Keep booked, completed and project-linked leads out of the scheduling queue.
+  function walkCandidates(){
+    try{
+      const booked=new Set(readMeetings().filter(r=>r.status!=='canceled').map(r=>r.clientId));
+      for(const p of S.data.projects)booked.add(p.client_id);
+      return id=>!!id&&!booked.has(id);
+    }catch{return ()=>false;}
+  }
+  function quickWalk(id){
+    const client=S.data.clients.find(c=>c.id===id);
+    if(!client||!clientIsLead(client)||quickView.owner!==scope()||!walkCandidates()(id))
+      throw Error('Walkthrough details changed. Reopen Leads.');
+    scheduleLead(id);
+  }
+
   function quickDirectory(){
     const box=document.createElement('section');
     box.className='desk-card quick-directory';
@@ -3327,6 +4074,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     box.innerHTML=`<div class="quick-head">
       <div class="bc-filters" role="group" aria-label="Quick directory">
         <button type="button" data-quick="clients">${OpsIcon('opsClients')}<span>Clients</span></button>
+        <button type="button" data-quick="active">${OpsIcon('opsReview')}<span>Active</span></button>
         <button type="button" data-quick="leads">${OpsIcon('opsLeads')}<span>Leads</span></button>
         <button type="button" data-quick="projects">${OpsIcon('opsProjects')}<span>Projects</span></button>
       </div><input type="search" autocomplete="off"></div><div class="quick-list"></div>`;
@@ -3335,20 +4083,24 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     const clients=new Map(S.data.clients.map(c=>[c.id,c.name]));
     function draw(){
       const q=input.value.trim().toLowerCase();
-      const rows=(view.projects?S.data.projects:view.tab==='leads'?S.data.clients.filter(clientIsLead):S.data.clients).map(x=>{
+      const canSchedule=view.tab==='leads'?walkCandidates():null;
+      const rows=(view.projects?S.data.projects:view.tab==='leads'?S.data.clients.filter(clientIsLead):view.tab==='active'?S.data.clients.filter(clientIsActive):S.data.clients).map(x=>{
         const name=x.name||'Untitled',detail=view.projects?clients.get(x.client_id)||x.address||'':x.address||x.phone||'';
         return {id:x.id,name,detail,late:view.projects&&x.status==='archived'};
       }).filter(r=>(r.name+' '+r.detail).toLowerCase().includes(q)).sort((a,b)=>a.late-b.late||directoryOrder.compare(a.name,b.name));
-      const action=view.projects?'openProject':view.tab==='leads'?'openWalkLead':'openClient';
+      const action=view.projects?'openProject':view.tab==='leads'?'openWalkLead':view.tab==='active'?'openActiveClient':'openClient';
       list.innerHTML=rows.map(r=>{
         const id=esc(r.id),name=esc(r.name),initials=r.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]||'').join('').toUpperCase();
         const open=`<button type="button" data-action="${action}" data-id="${id}"><span class="quick-monogram" aria-hidden="true">${esc(initials)}</span><strong>${name}</strong></button>`;
         if(view.projects)return open;
-        return `<div class="quick-contact">${open}
+        const shortcut=view.tab==='active'&&r.id?
+          `<button type="button" class="quick-step" data-action="processActive" data-id="${id}" aria-label="Processing for ${name}">Processing</button>`:
+          canSchedule?.(r.id)?`<button type="button" class="quick-step" data-action="quickWalk" data-id="${id}" aria-label="Schedule Walk-Through for ${name}" aria-haspopup="dialog">Schedule Walk-Through</button>`:'';
+        return `<div class="quick-contact">${open}${shortcut}
           <button type="button" class="quick-edit" data-action="editClient" data-id="${id}" aria-label="Edit ${name}" aria-haspopup="dialog">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16L17 3L21 7L8 20L3 21Z M14 6L18 10"/></svg><span>Edit</span>
           </button></div>`;
-      }).join('')||'<span>No '+view.tab+' found</span>';
+      }).join('')||'<span>No '+(view.tab==='active'?'active clients':view.tab)+' found</span>';
       if(box.isConnected)list.scrollTop=0;
     }
     function select(tab){
@@ -3384,7 +4136,9 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     const owner=scope(),box=document.createElement('section');
     box.className='desk-card quick-directory quick-billing';
     box.setAttribute('aria-label','Billing');
-    const tabs=HubDocuments.billingTabs;
+    // Payment is an action on an open invoice, not a new document type.
+    const {receipts,...documents}=HubDocuments.billingTabs;
+    const tabs={...documents,payments:'Payment',receipts};
     const view=quickView;
     view.billTab??='estimates';
     box.innerHTML=`<div class="quick-head">
@@ -3397,9 +4151,23 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     const state=el._opsInline;
     function draw(){
       const q=input.value.trim().toLowerCase(),tab=view.billTab;
-      const records=state.documents?.[tab];
+      const payment=tab==='payments';
+      const records=state.documents?.[payment?'invoices':tab];
       if(!records){
         list.innerHTML=state.failed?'<span role="status">Documents unavailable. Open Billing to retry.</span>':'<span role="status">Loading documents…</span>';
+        return;
+      }
+      if(payment){
+        const open=window.HubOutstanding?.();
+        if(!open){
+          list.innerHTML='<span role="status">Open invoices unavailable. Open Billing to review.</span>';
+          return;
+        }
+        const due=new Map(open.map(r=>[r.id,r.balance]));
+        list.innerHTML=records.filter(r=>due.has(r.id)&&r.search.includes(q)).map(r=>
+          `<button type="button" data-action="quickPayment" data-id="${esc(r.id)}" aria-haspopup="dialog">
+            <span class="quick-ref">${esc(r.number)}</span><strong>${esc(r.name)}</strong><small>${D.display(due.get(r.id))} due</small></button>`
+        ).join('')||`<span role="status">${q?'No matches':'No unpaid invoices'}</span>`;
         return;
       }
       const matches=records.filter(r=>r.search.includes(q));
@@ -3408,9 +4176,11 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         `<span role="status">${q?'No matches':'No '+tabs[tab].toLowerCase()+' yet'}</span>`;
     }
     function select(tab){
-      view.billTab=all.dataset.billTab=tab;setCreate(tab);
+      view.billTab=tab;
+      all.dataset.billTab=tab==='payments'?'invoices':tab;
+      setCreate(tab);
       for(const b of box.querySelectorAll('[data-quick]'))b.setAttribute('aria-pressed',String(b.dataset.quick===tab));
-      input.value='';input.placeholder='Search '+tabs[tab].toLowerCase();input.setAttribute('aria-label',input.placeholder);
+      input.value='';input.placeholder=tab==='payments'?'Search unpaid invoices':'Search '+tabs[tab].toLowerCase();input.setAttribute('aria-label',input.placeholder);
       draw();if(box.isConnected)list.scrollTop=0;
     }
     input.oninput=draw;
@@ -3420,17 +4190,19 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       glide([list]);
     });
     select(view.billTab);
+    state.drawBills=draw;
+    state.refreshPayments=()=>{if(view.billTab==='payments'&&box.isConnected&&scope()===owner)draw();};
     state.readBills=async()=>{
       const seq=++state.sequence;
       try{
         const data=await HubDocuments.billingDirectory(owner);
-        if(seq!==state.sequence||owner!==scope()||!box.isConnected)return;
+        if(seq!==state.sequence||owner!==scope()||state!==el._opsInline||!el.isConnected)return;
         state.documents=data;state.failed=false;
       }catch{
-        if(seq!==state.sequence||owner!==scope()||!box.isConnected)return;
+        if(seq!==state.sequence||owner!==scope()||state!==el._opsInline||!el.isConnected)return;
         state.documents=null;state.failed=true;
       }
-      draw();
+      state.drawBills();syncOverviewDrafts(el);
     };
     return box;
   }
@@ -3441,8 +4213,11 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     if(!el._opsInline){
       const state=el._opsInline={owner:scope(),hosts:{},sequence:0};
       const changed=()=>{if(el.isConnected&&state.owner===scope())state.readBills?.();};
+      const refreshed=()=>state.refreshPayments?.();
+      window.addEventListener('hub-project-billing-totals',refreshed);
       window.addEventListener('hub-documents-changed',changed);
       el._stopPanels=()=>{
+        window.removeEventListener('hub-project-billing-totals',refreshed);
         state.observer?.disconnect();state.sequence++;
         window.removeEventListener('hub-documents-changed',changed);
         for(const id of Object.keys(panelTypes))disposePanel(state.hosts[id]);
@@ -3500,71 +4275,34 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         observer.unobserve(entry.target);mount(id);
       }
     },{root:el.querySelector('.ops-scroller'),rootMargin:'300px 0px'});
-    for(const id of ids)observer.observe(nodes[id]);
+    for(const id of ids){
+      if(id!=='processing')observer.observe(nodes[id]);
+      else if(!state.documents&&!state.failed)mount(id);
+    }
   }
 
   function renderToday(el){
     const today=businessDate(),day=el._workDay||today;
     const scheduled=[...visits(),...appointments(),...businessEvents()].sort((a,b)=>(a.due_date+(a.start||'')).localeCompare(b.due_date+(b.start||'')));
     const shown=calendarSelection();
-    const dayVisits=scheduled.filter(v=>covers(v,day)&&shown.has(calFor(v))).sort((a,b)=>(a.start||'').localeCompare(b.start||''));
-    const q=ownerQueue(today),f=snapshot(),dates=contactDates();
-    const detailsOpen=!!el.querySelector('[data-fd-embed] .fd-overview-detail-section[open]');
+    const q=ownerQueue(today),f=snapshot();
     const cashReady=window.HubOutstanding?.()!=null;
-    const dateText=d=>d<today?'Overdue · '+format(d):dueLabel(d);
     const todaysAppointments=scheduled.filter(v=>covers(v,today)&&v.status!=='done'&&v.status!=='canceled')
       .sort((a,b)=>(a.start||'').localeCompare(b.start||''));
     const agendaScroll=el._shownDate===today?el.querySelector('.op-agenda-items')?.scrollTop||0:0;
     const hour=new Date().getHours();
     el._shownDate=today;el._shownHour=hour;
 
-    const plural=(n,s)=>n+' '+s+(n===1?'':'s');
     if(!el._calendarMode){
       try{el._calendarMode=localStorage.getItem(calendarKey()+':mode');}catch{}
       if(!['month','week','day'].includes(el._calendarMode))el._calendarMode='month';
     }
-    const section=el._workList||'bills';
-    const pair=(a,b)=>`<div class="ov-pair"><span>${a}</span><strong>${esc(b)}</strong></div>`;
-    const quiet=(title,text='')=>`<div class="desk-empty">${OpsIcon('opsField')}<strong>${esc(title)}</strong>${text?`<small>${esc(text)}</small>`:''}</div>`;
-    const row=(icon,main,meta,action,flag='')=>`<article class="desk-line" data-tone="${flag}">
-      <i>${OpsIcon(icon)}</i><div><strong>${main}</strong><small>${meta}</small></div><div class="do">${action}</div></article>`;
-    const jobRow=r=>row('opsProjectWorkspace',button(esc(r.p.name),'portalTool','overview:'+r.p.id),
-      esc((r.date?dateText(r.date)+' · ':'')+r.title),r.action,r.date&&r.date<today?'late':'');
-    const billRow=(r,compact=false)=>{
-      const p=getProject(r.projectId);
-      return row('opsInvoices',button(esc(p?.name||r.name),'openBilling',r.id),
-        `${esc(r.due?dateText(r.due):'No due date')} · #${esc(r.number)} · <b>${D.display(r.balance)}</b>`,
-        button('Draft reminder','billDraft',r.id)+(compact?'':button('Payment','quickPayment',r.id)),r.due&&r.due<today?'late':'money');
-    };
-    const leadRow=(c,compact=false)=>{
-      const phone=String(c.phone||'').replace(/[^\d+]/g,'');
-      const call=phone?`<a href="tel:${esc(phone)}">${esc(phoneDisplay(phone))}</a>`:'';
-      const email=c.email?`<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>`:'';
-      return row('opsClients',button(esc(c.name),'openWalkLead',c.id),(compact?'Follow up · ':'')+(call||email||'Add contact details'),
-        contactToggle(c,dates)+(compact?'':button('Start project','clientProject',c.id)),'lead');
-    };
-    const groups=[['bills','Invoices',q.bills.length],['due','Tasks',q.due.length],['leads','Leads',q.leads.length],['missing','Unscheduled',q.missing.length]];
-    const more={work:'Approved &amp; scheduled work',collections:'Payments received'};
-    const revenue=revenueView(el,today,cashReady),{month,monthName,graph}=revenue;
-    function detail(){
-      if(section==='leads')return q.leads.map(c=>leadRow(c)).join('')||quiet('No leads yet','Add a lead when a new request comes in.');
-      if(section==='bills')return !cashReady?quiet('Invoices unavailable'):q.bills.length?
-        pair('Outstanding',D.display(q.bills.reduce((n,r)=>n+r.balance,0)))+q.bills.map(r=>billRow(r)).join(''):quiet('No unpaid invoices');
-      if(section==='collections')return !cashReady?quiet('Payments unavailable'):pair(esc(monthName),D.display(month.amount))+
-        (month.entries.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(r=>row('opsReceipts',r.p?button(esc(r.p.name),'portalTool','receipts:'+r.p.id):button(esc(r.name),'openBilling',r.id),esc(format(r.date)),D.display(r.amount),'money')).join('')||quiet('No payments recorded this month'));
-      if(section==='work'){
-        return f.workRows.map(r=>pair(r.id?button(esc(r.name),'portalTool','financials:'+r.id):button(esc(r.name),'openChecks'),
-          r.days==null?'Set workdays':plural(r.days,'day'))).join('')||quiet('No approved or scheduled projects');
-      }
-      if(section==='missing')return q.missing.map(jobRow).join('')||quiet('Every open job has a date or visit');
-      return (q.due.map(jobRow).join('')||quiet('No tasks due today'))+(q.later.length?`<div class="free-day">Upcoming</div>${q.later.map(jobRow).join('')}`:'');
-    }
+    const revenue=revenueView(el,today,cashReady),{graph}=revenue;
     el._closeCalendarPreview?.();
     const {html:schedule,previews}=schedulePage(el,day,today,scheduled,q,f,shown);
     const panelFocus=el.contains(document.activeElement)&&document.activeElement.closest('.inline-host')?document.activeElement:null;
     const quickState=Array.from(el.querySelectorAll('.quick-directory'),box=>({q:box.querySelector('input').value,focus:box.contains(document.activeElement),top:box.querySelector('.quick-list').scrollTop}));
     const oldScroll=el.querySelector('.ops-scroller')?.scrollTop??el._boardScroll??0;
-    const checkScroll=el.querySelector('.ops-activity .check-list')?.scrollTop||0;
     const todoPanel=el.querySelector('ops-todo'),editing=todoPanel?.contains(document.activeElement)?document.activeElement:null;
     const listScroll=todoPanel?.querySelector('.task-items')?.scrollTop??el._todoScroll??0;
     const stickyKey='tagims:ops-stickies:v1:'+scope();
@@ -3595,23 +4333,10 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
             <button type="button" data-action="financialTable" data-id="bills">Bills</button>
             <button type="button" data-action="financialTable" data-id="materials">Expenses</button>
             <button type="button" data-action="financialTable" data-id="payroll">Payroll</button>
+            <button type="button" data-action="openChecks">Incoming Checks</button>
           </div>
         </header>
-        <div class="activity-overview">${f.fd?FD.overview(f.fd,detailsOpen):button('Open Financial Dashboard','hubFinancials')}</div>
-        <div class="activity-body">
-        ${activityChecks(f)}
-        ${overviewMetrics(q,today,f,todaysAppointments.length)}
-        <section class="desk-card inbox">
-          <div class="work-tabs" role="group" aria-label="Financial Overview">
-            ${groups.map(([id,label,count])=>`<button type="button" data-list="${id}" aria-pressed="${section===id}">${label}${count==null?'':`<b>${count}</b>`}</button>`).join('')}
-          </div>
-          <div class="work-items">${more[section]?`<div class="desk-heading"><h3>${more[section]}</h3><button type="button" data-list="bills">Back</button></div>`:''}${detail()}</div>
-          <div class="ops-crew">
-            <button type="button" data-action="openBilling">Invoices &amp; receipts</button>
-            <button type="button" data-action="quickPayment">Record payment</button>
-            ${managesCrew()?button('Crew & rates','crewSettings'):''}${dayVisits.some(v=>v.project_id&&v.status!=='done')?button('Crew brief','dayBrief',day):''}</div>
-        </section>
-        </div>
+        <div class="fo-body fd-root" data-fd-embed data-fo-body ${document.querySelector('.fd-root[inert]')?'inert':''}></div>
       </section>
       <section class="ops-stickies" aria-label="Sticky Notes"></section>
       <section class="day-plan" aria-label="ToDo"></section>
@@ -3644,7 +4369,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     if(panelFocus?.isConnected)panelFocus.focus({preventScroll:true});
     bindCalendarPreview(el,previews);
     if(agendaScroll)rail.querySelector('.op-agenda-items').scrollTop=agendaScroll;
-    if(checkScroll)el.querySelector('.ops-activity .check-list').scrollTop=checkScroll;
+    bindOverview(el);
     const plan=el.querySelector('.day-plan .plan-page');
     if(plan&&planScroll)plan.scrollTop=planScroll;
     noteFocus?.focus({preventScroll:true});
@@ -3659,7 +4384,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       const direction=value<(el._workDay||today)?-1:1;
       const changed=view!==wall.dataset.face;
       const switching=changed&&value===el._workDay&&mode===el._calendarMode;
-      const hours=switching&&wall.querySelector('.cal-hours');
+      const hours=(switching||!animate)&&wall.querySelector('.cal-hours');
       const scroll=hours&&{top:hours.scrollTop,left:hours.scrollLeft};
       el._workDay=value;el._calendarMode=mode;el._calendarView=view;
       try{localStorage.setItem(calendarKey()+':mode',mode);}catch{}
@@ -3689,9 +4414,6 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         grid?.animate?.([{opacity:.55,transform:`translateX(${direction*13}px)`},
           {opacity:1,transform:'none'}],{duration:190,easing:'cubic-bezier(.16,1,.3,1)'});
       }
-    };
-    el.querySelector('[data-calendar-today]').onclick=()=>{
-      setOpen('calendar',true);select(today,'day','schedule');wall.scrollIntoView({block:'nearest'});
     };
     function wire(){
       const hosts=el._opsInline.hosts,slot=wall.querySelector('.cal-time-slot');
@@ -3840,12 +4562,6 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       else if(b?.matches('[data-ts=person],[data-ts=view],.cal-layer-trigger,.op-fold'))calendarCue('tap');
     },true);
     wire();
-    el.querySelectorAll('[data-list]').forEach(b=>b.onclick=()=>{
-      setOpen('activity',true);el._workList=b.dataset.list;renderToday(el);
-      const target=el.querySelector('.inbox'),selected=target.querySelector('.work-tabs [aria-pressed=true]')||target.querySelector('.work-items [data-list=bills]');
-      selected?.focus({preventScroll:true});
-      target.querySelector('.work-tabs').scrollIntoView({block:'nearest',inline:'nearest'});
-    });
   }
 
   function draft(title,content,task){
@@ -4182,13 +4898,6 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     shell._applyDirectory=()=>{
       applySidebar();
       if(!shell._setDirectoryOpen&&showTodo!==null)shell.classList.toggle('bc-collapsed',!showTodo);
-      const toggle=home.querySelector('.op-entry[data-item="todo"] [data-toggle]');
-      if(toggle){
-        const open=todoOpen();
-        toggle.textContent=open?'Collapse':'Expand';
-        toggle.setAttribute('aria-expanded',String(open));
-        toggle.setAttribute('aria-label',toggle.textContent+' Appointments & to-do list');
-      }
     };
     function arrange(save=true){
       order.forEach((id,i)=>{
@@ -4219,86 +4928,165 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     todo.onclick=()=>setOpen('todo',!todoOpen());
     arrange(false);
     mountPanels(el,nodes);
-    const settings=document.createElement('details');
-    settings.className='layout-settings';
-    settings.innerHTML='<summary>Customize Operations</summary><div class="op-layout"></div>';
-    stack.after(settings);
-    settings.ontoggle=()=>{el._settingsOpen=settings.open;if(settings.open)sectionLayout();};
-    if(el._settingsOpen)settings.open=true;
-    function sectionLayout(){
-      const dlg=settings.querySelector('.op-layout');
-      dlg.innerHTML=`
-        <div class="op-bar"><button data-all="open">Expand all</button><button data-all="closed">Collapse all</button><button data-reset>Reset layout</button></div>
-        <p>Drag a handle or use the arrows to change the order.</p>
-        <div class="op-list"></div>
-        <div class="op-entry op-fixed" data-item="todo"><strong>Appointments & to-do list</strong><button data-toggle></button></div>`;
-      const list=dlg.querySelector('.op-list');
-      const visible=id=>id==='todo'?todoOpen():!closed.has(id);
-      function rows(focusId,control){
-        list.innerHTML=order.map((id,i)=>`<div class="op-entry" data-item="${id}">
-          <span data-grip aria-hidden="true"></span><strong>${boardLabels[id]}</strong>
-          <button data-shift="-1" aria-label="Move ${boardLabels[id]} up" ${i?'':'disabled'}>↑</button>
-          <button data-shift="1" aria-label="Move ${boardLabels[id]} down" ${i<order.length-1?'':'disabled'}>↓</button>
-          <button data-toggle></button></div>`).join('');
-        for(const b of dlg.querySelectorAll('[data-toggle]')){
-          const id=b.parentElement.dataset.item;
-          b.textContent=visible(id)?'Collapse':'Expand';
-          b.setAttribute('aria-expanded',String(visible(id)));
-          b.setAttribute('aria-label',b.textContent+' '+(boardLabels[id]||'Appointments & to-do list'));
-        }
-        if(focusId){
-          const row=dlg.querySelector(`[data-item="${focusId}"]`);
-          (row.querySelector(control+':enabled')||row.querySelector('button:enabled')).focus({preventScroll:true});
-        }
-      }
-      rows();
-      function move(id,index,focus){
-        if(index<0||index>=order.length)return;
-        order.splice(order.indexOf(id),1);
-        order.splice(index,0,id);
-        arrange();rows(id,focus);
-      }
-      dlg.onclick=e=>{
-        const b=e.target.closest('button');
-        if(!b)return;
-        const id=b.closest('[data-item]')?.dataset.item;
-        if(b.dataset.shift)return move(id,order.indexOf(id)+Number(b.dataset.shift),`[data-shift="${b.dataset.shift}"]`);
-        if(b.hasAttribute('data-toggle')){setOpen(id,!visible(id));rows(id,'[data-toggle]');return;}
-        if(b.dataset.all){
-          agendaOpen=mobileTodo=b.dataset.all==='open';
-          setSidebar(agendaOpen);
-          closed=new Set(agendaOpen?[]:ids);
-        }else if(b.hasAttribute('data-reset')){
-          order=ids.slice();closed=new Set(startFolded);agendaOpen=true;setSidebar(true);mobileTodo=false;
-        }else return;
-        arrange();rows();
-      };
-      list.onpointerdown=e=>{
-        const grip=e.target.closest('[data-grip]');
-        if(!grip||!e.isPrimary||e.button!==0)return;
-        e.preventDefault();
-        const row=grip.parentElement,id=row.dataset.item,items=[...list.children];
-        list.setPointerCapture(e.pointerId);
-        row.classList.add('dragging');
-        list.onpointermove=ev=>{
-          const rect=dlg.getBoundingClientRect();
-          if(ev.clientY<rect.top+40)dlg.scrollTop-=16;
-          if(ev.clientY>rect.bottom-40)dlg.scrollTop+=16;
-          const next=items.find(item=>{
-            if(item===row)return false;
-            const r=item.getBoundingClientRect();
-            return ev.clientY<r.top+r.height/2;
-          });
-          if(row.nextElementSibling!==(next||null))list.insertBefore(row,next||null);
-        };
-        list.onpointerup=()=>move(id,[...list.children].indexOf(row),'[data-toggle]');
-        list.onlostpointercapture=()=>{
-          list.onpointermove=list.onpointerup=null;
-          if(row.isConnected)rows();
-        };
-      };
+    const center=el.closest('.ops-business-center'),menu=center?.querySelector(':scope > .ops-main-menu');
+    const bell=menu?.querySelector('[data-notifications]');
+    let trigger=menu?.querySelector('.op-reorder');
+    if(!trigger){
+      trigger=document.createElement('button');
+      trigger.type='button';
+      trigger.className='op-reorder';
+      trigger.title='Reorder sections';
+      trigger.setAttribute('aria-label','Reorder sections');
+      trigger.setAttribute('aria-haspopup','dialog');
+      trigger.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>';
+      if(bell){
+        const tools=document.createElement('div');
+        tools.className='op-nav-actions';
+        bell.before(tools);tools.append(trigger,bell);
+      }else home.prepend(trigger);
     }
+    // A data refresh can replace the board while the dialog is open.
+    // Apply the final order once, using the current board for this account.
+    shell._commitSections=draft=>{
+      if(key!==draft.key||layoutKey()!==key||!shell.isConnected)return;
+      order=draft.order.filter(id=>ids.includes(id)).concat(ids.filter(id=>!draft.order.includes(id)));
+      closed=draft.closed;
+      if(draft.agenda!=null)agendaOpen=draft.agenda;
+      if(draft.sidebar!=null)setSidebar(draft.sidebar);
+      if(draft.mobile!=null)mobileTodo=draft.mobile;
+      arrange();
+    };
+    trigger.onclick=()=>{
+      if(!shell.isConnected||layoutKey()!==key)return;
+      const mobile=!!todo.offsetWidth;
+      const draft={key,order:order.slice(),closed:new Set(closed),todo:todoOpen()};
+      sectionLayout(draft,ids,mobile,()=>{
+        (center||el).querySelector('.ops-board')?._commitSections?.(draft);
+      });
+    };
     return setOpen;
+  }
+
+  function sectionLayout(draft,ids,mobile,commit){
+    const {order,closed}=draft;
+    const label=id=>boardLabels[id]||'Appointments & to-do list';
+    const visible=id=>id==='todo'?draft.todo:!closed.has(id);
+    const toggle=id=>`<button type="button" data-toggle aria-expanded="${visible(id)}" aria-label="${visible(id)?'Collapse':'Expand'} ${label(id)}">${visible(id)?'Collapse':'Expand'}</button>`;
+    const dlg=deskPopup('Reorder sections','op-layout',`
+      <div class="op-bar">
+        <button type="button" data-all="open">Expand all</button>
+        <button type="button" data-all="closed">Collapse all</button>
+        <button type="button" data-reset>Reset layout</button>
+      </div>
+      <div class="op-list">${order.map((id,i)=>`<div class="op-entry" data-item="${id}">
+        <span data-grip aria-hidden="true" title="Drag to reorder"></span>
+        <strong>${label(id)}</strong>
+        <button type="button" data-shift="-1" aria-label="Move ${label(id)} up" ${i?'':'disabled'}>↑</button>
+        <button type="button" data-shift="1" aria-label="Move ${label(id)} down" ${i<order.length-1?'':'disabled'}>↓</button>
+        ${toggle(id)}
+      </div>`).join('')}</div>
+      <div class="op-entry op-fixed" data-item="todo"><strong>${label('todo')}</strong>${toggle('todo')}</div>`);
+    const list=dlg.querySelector('.op-list'),rows=new Map([...list.children].map(row=>[row.dataset.item,row]));
+    let dirty=false,drag=null,frame=0;
+    function updateToggle(row){
+      const id=row.dataset.item,b=row.querySelector('[data-toggle]');
+      b.textContent=visible(id)?'Collapse':'Expand';
+      b.setAttribute('aria-label',b.textContent+' '+label(id));
+      b.setAttribute('aria-expanded',String(visible(id)));
+    }
+    function arrows(){
+      for(const row of rows.values()){
+        row.querySelector('[data-shift="-1"]').disabled=!row.previousElementSibling;
+        row.querySelector('[data-shift="1"]').disabled=!row.nextElementSibling;
+      }
+    }
+    function move(row,to,control){
+      const id=row.dataset.item,from=order.indexOf(id);
+      if(from===to||to<0||to>=order.length)return;
+      order.splice(from,1);order.splice(to,0,id);
+      if([...list.children].indexOf(row)!==to)list.insertBefore(row,rows.get(order[to+1])||null);
+      dirty=true;
+      arrows();
+      if(control){
+        (control.disabled?row.querySelector('[data-shift]:enabled'):control)?.focus({preventScroll:true});
+        row.scrollIntoView({block:'nearest',behavior:'instant'});
+      }
+    }
+    dlg.onclick=e=>{
+      if(e.target===dlg){
+        const r=dlg.getBoundingClientRect();
+        if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dlg.close();
+        return;
+      }
+      const b=e.target.closest('button');
+      if(!b||drag||b.hasAttribute('data-finish'))return;
+      const row=b.closest('[data-item]'),id=row?.dataset.item;
+      if(b.dataset.shift)return move(row,order.indexOf(id)+Number(b.dataset.shift),b);
+      if(b.hasAttribute('data-toggle')){
+        if(id==='todo'){
+          draft.todo=!draft.todo;
+          if(mobile)draft.mobile=draft.todo;else draft.sidebar=draft.todo;
+        }else if(closed.has(id))closed.delete(id);else closed.add(id);
+        dirty=true;updateToggle(row);return;
+      }
+      const reset=b.hasAttribute('data-reset');
+      if(!reset&&!b.dataset.all)return;
+      dirty=true;
+      if(reset){
+        order.splice(0,order.length,...ids);
+        list.append(...ids.map(id=>rows.get(id)));
+        arrows();list.scrollTop=0;
+      }
+      const open=b.dataset.all==='open';
+      closed.clear();
+      for(const id of reset?startFolded:open?[]:ids)closed.add(id);
+      draft.agenda=draft.sidebar=reset||open;
+      draft.mobile=open;
+      draft.todo=mobile?draft.mobile:draft.sidebar;
+      dlg.querySelectorAll('.op-entry').forEach(updateToggle);
+    };
+    // Measure just the short list at pickup. Reorder its rows at most once per frame.
+    function preview(){
+      frame=0;
+      const {row,y,top,bottom,items}=drag;
+      const step=y<top+26?-8:y>bottom-26?8:0;
+      const before=list.scrollTop;
+      if(step)list.scrollTop+=step;
+      const offset=list.scrollTop;
+      const next=items.find(item=>y+offset<item.mid)?.node||null;
+      if(row.nextElementSibling!==next)list.insertBefore(row,next);
+      if(before!==offset)frame=requestAnimationFrame(preview);
+    }
+    list.onpointerdown=e=>{
+      const grip=e.target.closest('[data-grip]');
+      if(!grip||drag||!e.isPrimary||e.button!==0)return;
+      e.preventDefault();
+      const row=grip.parentElement,{top,bottom}=list.getBoundingClientRect(),offset=list.scrollTop;
+      const origin=row.getBoundingClientRect();
+      const items=[...list.children].filter(node=>node!==row).map(node=>{
+        const r=node.getBoundingClientRect();
+        return {node,mid:r.top+r.height/2+offset+(r.top>origin.top?-1:1)*origin.height/2};
+      });
+      drag={row,top,bottom,items,pointer:e.pointerId,y:e.clientY};
+      list.setPointerCapture(e.pointerId);row.classList.add('dragging');
+    };
+    list.onpointermove=e=>{
+      if(e.pointerId!==drag?.pointer)return;
+      drag.y=e.clientY;
+      if(!frame)frame=requestAnimationFrame(preview);
+    };
+    function finish(e){
+      if(e.pointerId!==drag?.pointer)return;
+      const {row}=drag;
+      cancelAnimationFrame(frame);
+      if(e.type==='pointerup'){
+        drag.y=e.clientY;preview();cancelAnimationFrame(frame);
+        move(row,[...list.children].indexOf(row));
+      }else list.insertBefore(row,rows.get(order[order.indexOf(row.dataset.item)+1])||null);
+      row.classList.remove('dragging');drag=null;frame=0;
+    }
+    list.onpointerup=list.onpointercancel=list.onlostpointercapture=finish;
+    dlg.addEventListener('close',()=>{cancelAnimationFrame(frame);if(dirty)commit();},{once:true});
   }
 
   // Lengths are decimal feet or feet and inches. A pair describes a rectangle.
@@ -4557,23 +5345,24 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
 
   function renderReports(el){
     const projects=ledger.ordered().filter(isOwner),ready=window.HubOutstanding?.()!=null;
-    const columns=[['total','Project total'],['received','Received'],['remaining','Balance']];
-    const figures=t=>`<dl class="op-report-figures">${columns.map(([key,label])=>
-      `<div><dt>${label}</dt><dd data-report-amount="${key}">${!ready?'&mdash;':Number.isFinite(t[key])?centsLabel(t[key]):'Not set'}</dd></div>`
-    ).join('')}</dl>`;
+    const columns=[['total','Project total'],['received','Received'],['remaining','Remaining']];
+    const figures=t=>`<span class="op-report-figures">${columns.map(([key,label])=>
+      `<span class="op-report-cell"><span class="op-report-label">${label}</span>
+        <span data-report-amount="${key}">${!ready?'&mdash;':Number.isFinite(t[key])?centsLabel(t[key]):'Not set'}</span></span>`
+    ).join('')}</span>`;
     // Each project's ledger already reconciles payments, changes and manual edits.
     // An unpriced job can contribute receipts but has no known balance to add.
     const sums={total:0,received:0,remaining:0};
     let unpriced=0;
+    const searchTerms=projects.map(p=>[p.name,customer(p)?.name].join(' ').toLowerCase());
     const reports=projects.map(p=>{
-      const totals=ledger.totals(p.id),client=customer(p)?.name;
+      const totals=ledger.totals(p.id);
       for(const [key] of columns)if(Number.isFinite(totals[key]))sums[key]+=totals[key];
       if(!Number.isFinite(totals.total))unpriced++;
-      return `<article class="op-report-line">
-        <div class="op-report-name"><strong>${esc(p.name)}</strong>${client?`<small>${esc(client)}</small>`:''}</div>
-        ${button('Open report','portalTool','report:'+p.id)}
+      return `<button type="button" class="op-report-line" data-action="portalTool" data-id="report:${esc(p.id)}">
+        <span class="op-report-name"><span class="op-report-hint">Open report for </span><strong>${esc(p.name)}</strong></span>
         ${figures(totals)}
-      </article>`;
+      </button>`;
     }).join('');
     if(unpriced&&unpriced===projects.length)sums.total=sums.remaining=null;
     const count=projects.length,summary=count+' project'+(count===1?'':'s');
@@ -4594,10 +5383,10 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       ${!ready?'<p class="op-report-note">Waiting for billing records.</p>':unpriced?
         `<p class="op-report-note">${unpriced} ${unpriced===1?'project has':'projects have'} no price yet. Receipts are included, but totals and balances cover priced projects only.</p>`:''}
     </section>`;
-    const rows=[...el.querySelectorAll('.op-reports article')];
+    const rows=[...el.querySelectorAll('.op-reports .op-report-line')];
     el.querySelector('input').oninput=e=>{
       const q=e.target.value.trim().toLowerCase();
-      for(const r of rows)r.hidden=!r.firstElementChild.textContent.toLowerCase().includes(q);
+      rows.forEach((row,i)=>{row.hidden=!searchTerms[i].includes(q);});
       el.querySelector('[data-empty]').hidden=rows.some(r=>!r.hidden);
     };
   }
@@ -4668,13 +5457,15 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         },0);
       },'Check backup');
   }
-  return {mountClientPads,mountProjectPads,finishButton,crewNames:()=>crew().map(m=>m.name).filter(Boolean),projectForecast,projectCosts,syncForecasts,renderReports,renderToday,estimateLayout,projectPanel,schedulePanel,visit,contactToggle,contactDates,openMeeting,meetingText,updateOverviews,cellFocus,restoreCell,afterSheetUpdate,actions:{backupDialog,calendarFile,visitReminder,
+  return {calendarLights,cashRegister,mountClientPads,mountProjectPads,finishButton,nextCheckButton,crewNames:()=>crew().map(m=>m.name).filter(Boolean),projectForecast,projectCosts,syncForecasts,renderReports,renderToday,estimateLayout,projectPanel,schedulePanel,visit,contactToggle,contactDates,openMeeting,meetingText,updateOverviews,cellFocus,restoreCell,afterSheetUpdate,actions:{backupDialog,calendarFile,visitReminder,
     financialTable:section=>window.OpenHubFinancials?.(section),
     openChecks:()=>window.OpenHubFinancials?.('checks'),
     openBilling:id=>HubDocuments.book('all',id),
     quickInvoice:()=>HubDocuments.book('invoice'),quickPayment:id=>HubDocuments.book('receipt',id),
     viewChange:id=>HubNotices.viewChange(id),
-    projectEnd,editEvent,editForecast,scheduleLead:id=>scheduleLead(id),finishWalk:id=>finishWalk(id),
+    projectEnd,pickNextCheck,editEvent,editForecast,scheduleLead:id=>scheduleLead(id),finishWalk:id=>finishWalk(id),
+    processActive,quickWalk,
+    openActiveClient:id=>revealClient(id,S.data.clients.some(c=>c.id===id&&clientIsActive(c))?0:2),
     openWalkLead:id=>revealClient(id,S.data.clients.some(c=>c.id===id&&clientIsLead(c))?1:2),
     runwaySettings,collectionGoal,activeDirectory:()=>revealClient(null,0),
     crewSettings:()=>settings(),visitNew:(id,b)=>plan(id,b.closest('[data-ops-type=opsToday]')?._workDay),

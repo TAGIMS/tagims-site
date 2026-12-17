@@ -336,6 +336,13 @@
     return request('/functions/v1/pcolahome-dev-gallery',{method:'POST',body:JSON.stringify({target:'pcolahome-development',action:'remove',photoId:photo.id})});
   }
   window.OpsStore={get businessFirstName(){return firstName();},get mode(){return mode;},get user(){return session?.user;},get data(){return data;},on(fn){listeners.add(fn);return()=>listeners.delete(fn);},reload,save,deleteClient,upload,portalRequest:body=>request('/functions/v1/pcolahome-dev-portal',{method:'POST',body:JSON.stringify(body)}),publishDevPhoto,readDevGallery,removeDevPhoto,assignPhoto,image,thumbnail,review,publication,exportBackup,backupWorkspace,checkWorkspace,restoreWorkspace,refreshWorkspace:changed,reorderPipeline,organizePhotos,canTrashPhoto,setPhotoTrash,appendProjectRecord,projectBudget,reorderProjects,
+    async dotAccount(p){
+      const owner=session?.user?.id,epoch=authEpoch;
+      if(crewPortal||mode!=='cloud'||!owner||session.user.is_anonymous)throw Error('Sign in to manage DOT.');
+      const result=await request('/rest/v1/rpc/hub_dot_account',{method:'POST',body:JSON.stringify({p})});
+      if(epoch!==authEpoch||session?.user?.id!==owner)throw Error('Workspace changed.');
+      return result;
+    },
     async timeRequest(p){
       const actor=session?.user?.id,epoch=authEpoch;
       if(mode!=='cloud'||!actor||session.user.is_anonymous)throw Error('Sign in to track time.');
