@@ -87,6 +87,87 @@ const option=(value,label,selected)=>`<option value="${esc(value)}" ${selected==
 const button=(act,name,cls='',extra='')=>`<button type="button" data-ts="${act}" class="${cls}" ${extra}>${name}</button>`;
 const scope=()=>S.mode==='cloud'?'account:'+S.user?.id:S.mode;
 const demoKey='tagims:crew-time:v1:demo';
+function ownerIdentity(members=[]){
+  const profile=S.user?.user_metadata,id=S.user?.id;
+  const ownLogin=k=>id&&(k===id||k==='u:'+id);
+  const login=members.find(m=>ownLogin(m.key));
+  const label=S.mode==='demo'?'Owner':String(S.businessFirstName||profile?.first_name||profile?.full_name||profile?.name||login?.name||'Owner').trim().split(/\s+/)[0]||'Owner';
+  const named=workerKey(label);
+  return {label,key:login?.key||named,own:k=>k==='n:owner'||k===named||ownLogin(k)};
+}
+
+// Margin and the admin calendar share a single read. Only the wage breakdown
+// is retained here, never the calendar's notes, filters or selected employees.
+let wages;
+function wageScope(){
+  const identity=scope();
+  if(wages?.identity!==identity)wages={identity,revision:0,byProject:new Map(),state:'loading',updated:0};
+  return wages;
+}
+S.on(wageScope);
+function publishWages(cache,data){
+  if(cache!==wageScope())return;
+  const state=Array.isArray(data?.rows)?'ready':'error';
+  const byProject=new Map(),owner=ownerIdentity(data?.members);
+  for(const shift of state==='ready'?data.rows:[]){
+    if(!shift.project||owner.own(shift.member))continue;
+    const r={...shift,breakMs:shift.breakMs??0};
+    const amount=wage(r),open=!r.end;
+    if(!byProject.has(r.project))byProject.set(r.project,[]);
+    byProject.get(r.project).push({
+      date:workDate(r),name:r.name,member:r.member,
+      amount:Number.isSafeInteger(amount)?amount:null,rate:r.rate??null,
+      workDay:r.workDay||null,hours:open||r.workDay?0:net(r,r.end)/3600000,open
+    });
+  }
+  const changed=state!==cache.state||JSON.stringify([...byProject])!==JSON.stringify([...cache.byProject]);
+  Object.assign(cache,{byProject,state,updated:Date.now()});
+  if(changed)queueMicrotask(()=>{if(cache===wageScope())root.dispatchEvent(new Event('hub-project-wages'));});
+}
+function adminTime(payload){
+  const cache=wageScope(),revision=cache.revision,read=payload.action==='read';
+  if(read&&cache.pending)return cache.pending;
+  const operation=S.timeRequest(payload).then(result=>{
+    if(cache!==wageScope())throw Error('Workspace changed.');
+    if(!read){cache.revision++;cache.pending=null;}
+    // A late background read cannot roll back the result of a newer save.
+    if(!read||revision===cache.revision)publishWages(cache,result);
+    return result;
+  }).catch(error=>{
+    if(read&&revision===cache.revision)publishWages(cache,null);
+    throw error;
+  }).finally(()=>{if(cache.pending===operation)cache.pending=null;});
+  if(read)cache.pending=operation;
+  return operation;
+}
+function projectWages(projectId){
+  const cache=wageScope(),job=S.data.projects.find(p=>p.id===projectId);
+  if(!job||!(S.mode==='demo'||S.mode==='cloud'&&S.user?.id&&!S.user.is_anonymous&&job.owner_id===S.user.id))
+    return {state:'error',rows:[]};
+  cache.requested=projectId;
+  if(S.mode==='demo'){
+    try{
+      const source=localStorage.getItem(demoKey)||'[]';
+      if(source!==cache.source||cache.state==='error'){
+        cache.source=source;
+        publishWages(cache,{rows:JSON.parse(source)});
+      }
+    }catch{publishWages(cache,null);}
+  }else if(!cache.pending&&(!cache.updated||Date.now()-cache.updated>30000)){
+    cache.state='loading';
+    adminTime({action:'read',mode:'admin'}).catch(()=>{});
+  }
+  return {state:cache.state,rows:cache.state==='ready'?(cache.byProject.get(projectId)||[]).map(r=>({...r})):[]};
+}
+function refreshWages(){
+  const cache=wageScope();
+  if(!cache.requested||document.hidden||cache.pending)return;
+  cache.updated=0;
+  projectWages(cache.requested);
+}
+root.addEventListener('focus',refreshWages);
+document.addEventListener('visibilitychange',refreshWages);
+root.addEventListener('storage',e=>{if(S.mode==='demo'&&e.key===demoKey)refreshWages();});
 const checkOverlap=(rows,r)=>rows.some(x=>x.id!==r.id&&x.member===r.member&&(!x.end||r.start<x.end)&&(!r.end||r.end>x.start));
 function demo(p){
   const rows=JSON.parse(localStorage.getItem(demoKey)||'[]'),now=Date.now();
@@ -196,13 +277,8 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
   let ownerLabel='Owner',ownerKey=crewOnly?null:workerKey(ownerLabel);
   function accountTime(data){
     if(!shared||crewOnly)return data;
-    const profile=S.user?.user_metadata;
-    const ownLogin=k=>k===S.user?.id||k==='u:'+S.user?.id;
-    const login=data.members.find(m=>ownLogin(m.key));
-    ownerLabel=String(S.businessFirstName||profile?.first_name||profile?.full_name||profile?.name||login?.name||'Owner').trim().split(/\s+/)[0]||'Owner';
-    const named=workerKey(ownerLabel);
-    ownerKey=login?.key||named;
-    const own=k=>k==='n:owner'||k===named||ownLogin(k);
+    const owner=ownerIdentity(data.members),own=owner.own;
+    ownerLabel=owner.label;ownerKey=owner.key;
     // Normalize the read model only. Every original shift keeps its ID,
     // revision and timestamps, including when opened for editing.
     return {...data,
@@ -304,7 +380,8 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
     reading=!writing;busy=writing;
     if(writing)el.setAttribute('aria-busy','true');
     try{
-      const result=shared?await S.timeRequest(p):navigator.locks?await navigator.locks.request(demoKey,()=>demo(p)):demo(p);
+      const result=shared?await (crewOnly?S.timeRequest(p):adminTime(p)):navigator.locks?await navigator.locks.request(demoKey,()=>demo(p)):demo(p);
+      if(!shared&&identity===scope())publishWages(wageScope(),result);
       if(ticket!==sequence||!valid())return false;
       const data=accountTime(result);
       const changed=!db||JSON.stringify([db.rows,db.members,db.projects])!==JSON.stringify([data.rows,data.members,data.projects]);
@@ -890,7 +967,7 @@ function mount(el,{crewOnly=false,names=[],member='',project='',calendar=null}={
   const ready=Promise.resolve().then(()=>request());
   if(calendar)el._timeReady=ready;
 }
-root.HubTime={mount};
+root.HubTime={mount,projectWages};
 })(globalThis);
 
 (function(root){

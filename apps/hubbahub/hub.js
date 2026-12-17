@@ -4398,7 +4398,12 @@ function refreshPlans(c){
  document.querySelectorAll('[data-payroll-days]').forEach(el=>el.textContent=c.days);
  document.querySelectorAll('[data-credit-note]').forEach(el=>el.textContent=sum(c.project.credit)?' Less '+money(sum(c.project.credit))+' in labor logged today.':'');
 }
-function calc(d=data){const old=data,project=projectInputs(d);data=d;const days=project.days,daily=sum(d.employees.filter(e=>e.payrollOn??e.on).map(e=>e.rate));const crewPay=d.employees.map((e,i)=>{const scheduled=e.scheduledDays==null||e.scheduledDays===''?days:Math.max(0,Number(e.scheduledDays)||0),late=Math.max(0,Number(e.lateDays??d.lateDays)||0),sandbox=Math.max(0,Number(e.sandboxDays??d.sandboxDays)||0);return [sum([e.rate*late]),sum([e.rate*scheduled,-project.credit[i]]),0,sum([e.rate*sandbox])];}),pay=[0,1,2,3].map(i=>sum(crewPay.filter((_,j)=>d.employees[j].payrollOn??d.employees[j].on).map(row=>row[i])));const bt=billTotals(d.business),pt=billTotals(d.personal);const selected=(a,s)=>sum(a.filter((_,i)=>s[i]));const b=bt[2],p=pt[2],living=sum(d.living.filter(r=>r.include!==false).map(r=>r.amount)),materials=sum([project.materials,...d.materials.filter(r=>r.include!==false).map(r=>r.amount)]),other=sum([project.other,...d.other.filter(r=>r.include!==false).map(r=>r.amount)]);const outs=[d.reserve,d.tax,sum(pay),b,p,living,materials,other],out=selected(outs,d.outSelect),available=sum(d.balances),incoming=sum(d.pipeline.filter(r=>r.include).map(r=>r.amount));data=old;return {project,days,daily,pay,crewPay,bt,pt,b,p,living,materials,other,outs,out,available,incoming,remaining:sum([available,incoming,-out])};}
+// Use the project ledger's pending statuses for the Dashboard and Operations.
+// A scheduled check contributes to the cash forecast only once it has an amount.
+const scheduledCheck=row=>Number.isFinite(Number(row.amount))&&Number(row.amount)>0&&
+ !/^(?:paid|received|cleared|deposited|cancell?ed|void(?:ed)?|complete[d]?|cashed|settled)\b/i.test(String(row.status||'').trim());
+const includedCheck=row=>row.include&&scheduledCheck(row);
+function calc(d=data){const old=data,project=projectInputs(d);data=d;const days=project.days,daily=sum(d.employees.filter(e=>e.payrollOn??e.on).map(e=>e.rate));const crewPay=d.employees.map((e,i)=>{const scheduled=e.scheduledDays==null||e.scheduledDays===''?days:Math.max(0,Number(e.scheduledDays)||0),late=Math.max(0,Number(e.lateDays??d.lateDays)||0),sandbox=Math.max(0,Number(e.sandboxDays??d.sandboxDays)||0);return [sum([e.rate*late]),sum([e.rate*scheduled,-project.credit[i]]),0,sum([e.rate*sandbox])];}),pay=[0,1,2,3].map(i=>sum(crewPay.filter((_,j)=>d.employees[j].payrollOn??d.employees[j].on).map(row=>row[i])));const bt=billTotals(d.business),pt=billTotals(d.personal);const selected=(a,s)=>sum(a.filter((_,i)=>s[i]));const b=bt[2],p=pt[2],living=sum(d.living.filter(r=>r.include!==false).map(r=>r.amount)),materials=sum([project.materials,...d.materials.filter(r=>r.include!==false).map(r=>r.amount)]),other=sum([project.other,...d.other.filter(r=>r.include!==false).map(r=>r.amount)]);const outs=[d.reserve,d.tax,sum(pay),b,p,living,materials,other],out=selected(outs,d.outSelect),available=sum(d.balances),incoming=sum(d.pipeline.filter(includedCheck).map(r=>r.amount));data=old;return {project,days,daily,pay,crewPay,bt,pt,b,p,living,materials,other,outs,out,available,incoming,remaining:sum([available,incoming,-out])};}
 const isMoneyPath=path=>/^(balances\.\d+|reserve|tax)$/.test(path)||/\.(amount|rate|late|now|bridge)$/.test(path);
 const moneyValue=v=>v===''||v==null?'':money(v);
 function parseMoney(value){
@@ -4420,19 +4425,25 @@ const table=(heads,rows,cls='')=>{const upper={'fd-pipeline':['checks','Checks',
 function overviewCard(kind,c){
  const checks=kind==='checks';
  const title={checks:'Checks',payroll:'Payroll',bills:'Bills',expenses:'Expenses'}[kind];
- const rows=checks?data.pipeline.filter(r=>r.include).map(r=>[window.OpsStore?.data.projects.find(p=>p.id===r.project_id)?.name||r.project||'Unnamed project',r.amount]):kind==='payroll'?data.employees.map((e,i)=>[e,i]).filter(([e])=>e.payrollOn??e.on).map(([e,i])=>[e.name||'Crew member',sum(c.crewPay[i])]):kind==='bills'?[['Business',c.b],['Personal',c.p]]:[[expenseTitle('living','Living expenses'),c.living],[expenseTitle('materials','Materials'),c.materials],[expenseTitle('other','Other'),c.other]];
+ const rows=checks?data.pipeline.filter(includedCheck).map(r=>[window.OpsStore?.data.projects.find(p=>p.id===r.project_id)?.name||r.project||'Unnamed project',r.amount]):kind==='payroll'?data.employees.map((e,i)=>[e,i]).filter(([e])=>e.payrollOn??e.on).map(([e,i])=>[e.name||'Crew member',sum(c.crewPay[i])]):kind==='bills'?[['Business',c.b],['Personal',c.p]]:[[expenseTitle('living','Living expenses'),c.living],[expenseTitle('materials','Materials'),c.materials],[expenseTitle('other','Other'),c.other]];
  const total=checks?c.incoming:kind==='payroll'?c.outs[2]:sum(rows.map(row=>row[1]));
  return `${checks?'':`<h3>${title}</h3>`}<div class="fd-overview-table" role="table" aria-label="${title}"><div class="fd-overview-card-row fd-overview-card-head" role="row"><span role="columnheader">${checks?'Project Name':kind==='payroll'?'Crew Member':kind==='bills'?'Bills':'Expense'}</span><span role="columnheader">${checks?'Check Amount':'Amount'}</span></div>${rows.length?rows.map(([name,amount])=>`<div class="fd-overview-card-row" role="row"><span role="cell">${esc(name)}</span><strong role="cell">${money(amount)}</strong></div>`).join(''):`<div class="fd-overview-card-row" role="row"><span role="cell">${checks?'No checks':'No crew'}</span><span role="cell">—</span></div>`}<div class="fd-overview-card-row fd-overview-card-total" role="row"><span role="cell">Total</span><strong role="cell">${money(total)}</strong></div></div>`;
 }
 const overviewPanel=(kind,c)=>`<div class="fd-overview-panel fd-overview-card" data-fd-overview="${kind}">${overviewCard(kind,c)}</div>`;
-function snapshot(c){
+// Reuse the equation and live worksheet controls without a second Dashboard
+// widget, so refreshing the full tables never replaces the Operations section.
+function overview(c=calc(),detailsOpen=false){
+ const inert=document.querySelector('.fd-root[inert]')?' inert':'';
+ return `<div class="fd-root" data-fd-embed${inert}>${snapshot(c,detailsOpen)}</div>`;
+}
+function snapshot(c,detailsOpen=false){
  const labels=['Cash reserve','Tax withholding','Payroll','Business bills','Personal bills',expenseTitle('living','Living expenses'),expenseTitle('materials','Materials'),expenseTitle('other','Other')];
  return `<div class="fd-overview-simple"><div class="fd-money-equation" role="group" aria-label="Available plus incoming minus outgoing equals remaining">
  <div class="fd-money-term"><span>Available</span>${out('available',c.available)}<small>In your accounts now</small></div><span class="fd-money-operator" aria-label="Plus">+</span>
  <div class="fd-money-term"><span>Incoming</span>${out('incoming',c.incoming)}<small>Included checks</small></div><span class="fd-money-operator" aria-label="Minus">−</span>
  <div class="fd-money-term"><span>Outgoing</span>${out('out',c.out)}<small>Included costs</small></div><span class="fd-money-operator" aria-label="Equals">=</span>
  <div class="fd-money-term fd-money-answer"><span>Remaining</span>${out('remaining',c.remaining)}<small>After income and costs</small></div></div>
- <details class="fd-overview-detail-section"><summary><span>Details<small>Accounts · Incoming Checks · Outgoing</small></span><span class="fd-detail-toggle" aria-hidden="true"></span></summary><div class="fd-overview-details"><div class="fd-overview-disclosure"><div class="fd-detail-heading">Accounts</div><div class="fd-overview-detail-body">${['Regions business','Regions personal','Cash on hand'].map((label,i)=>`<label class="fd-account-edit"><span>${label}</span>${input('balances.'+i,label,'number')}</label>`).join('')}</div></div>
+ <details class="fd-overview-detail-section"${detailsOpen?' open':''}><summary><span>Details<small>Accounts · Incoming Checks · Outgoing</small></span><span class="fd-detail-toggle" aria-hidden="true"></span></summary><div class="fd-overview-details"><div class="fd-overview-disclosure"><div class="fd-detail-heading">Accounts</div><div class="fd-overview-detail-body">${['Regions business','Regions personal','Cash on hand'].map((label,i)=>`<label class="fd-account-edit"><span>${label}</span>${input('balances.'+i,label,'number')}</label>`).join('')}</div></div>
  <div class="fd-overview-disclosure"><div class="fd-detail-heading">Incoming Checks</div><div class="fd-overview-detail-body" data-fd-overview="checks">${overviewCard('checks',c)}</div></div>
  <div class="fd-overview-disclosure"><div class="fd-detail-heading">Outgoing</div><div class="fd-overview-detail-body"><div class="fd-cost-options">${labels.map((label,i)=>`<div class="fd-cost-option" data-fd-deduction="${i}" data-excluded="${!data.outSelect[i]}"><span class="fd-calc-sign" hidden></span><span>${esc(label)}</span><span>${i<2?input(i?'tax':'reserve',label,'number'):out('out'+i,c.outs[i])}</span>${check('outSelect.'+i,'Include '+label)}</div>`).join('')}</div></div></div></div></details></div>`;
 }
@@ -4783,7 +4794,7 @@ function openingWidth(widget){
  while(el&&el!==widget.parentElement){const style=getComputedStyle(el);width+=['paddingLeft','paddingRight','borderLeftWidth','borderRightWidth'].reduce((sum,key)=>sum+(parseFloat(style[key])||0),0);if(el.matches('.fd-scroll'))width+=Math.max(0,el.offsetWidth-el.clientWidth-(parseFloat(style.borderLeftWidth)||0)-(parseFloat(style.borderRightWidth)||0));el=el.parentElement;}
  return Math.ceil(width)+2;
 }
-return {render,calc,fresh,save,refresh,syncSectionNav,openSection,openingWidth,replace(value){const next=validate(JSON.parse(JSON.stringify(value)));undo=[];billHistory={bills:{undo:[],redo:[]}};saveBillHistory();data=next;save();redraw();},get data(){return data}};
+return {render,overview,scheduledCheck,calc,fresh,save,refresh,syncSectionNav,openSection,openingWidth,replace(value){const next=validate(JSON.parse(JSON.stringify(value)));undo=[];billHistory={bills:{undo:[],redo:[]}};saveBillHistory();data=next;save();redraw();},get data(){return data}};
 })();
 contentRenderers.financialdashboard=()=>{const el=makeWidget('fd-root',FD.render());el.dataset.fdDashboard='true';applyFDColors(el);requestAnimationFrame(()=>{FD.refresh();const widget=el.closest('.widget');if(widget?._applyLocalValue&&!localStorage.getItem('hub-financial-opening-v2-'+widget.id)){const geometry=financialOpeningGeometry();for(const [key,value] of Object.entries(geometry))widget._applyLocalValue('--widget-'+key,value,true);localStorage.setItem('hub-financial-opening-v2-'+widget.id,'true');syncWidgetDesktopPresentation(widget);}const initial=el.dataset.fdStart||'bills';let opened=FD.openSection(el,initial);if(widget){syncFDEdge(widget);const observer=new ResizeObserver(()=>{syncFDEdge(widget);if(!opened)opened=FD.openSection(el,initial);});observer.observe(widget);const header=widget.querySelector('.widget-window-header');if(header)observer.observe(header);}});return el;};
 window.GetHubProjectChecks=projectId=>FD.data.pipeline.filter(row=>row.project_id===projectId).map(row=>({...row}));
@@ -6942,10 +6953,21 @@ window.OpsPopOut=type=>{
 };
 window.MountHubFinancials=()=>contentRenderers.financialdashboard();
 window.OpenHubFinancials=section=>{
-  const widget=createWidgetAt('financialdashboard',innerWidth/2,innerHeight/2);
-  // The dashboard applies the initial section once its scroll area has a size.
+  // Table shortcuts share a single open Dashboard on the current workspace.
+  const target=['checks','bills','materials','payroll','snapshot'].includes(section);
+  const existing=target&&currentWidgets().find(w=>w.dataset.contentType==='financialdashboard');
+  const widget=existing||createWidgetAt('financialdashboard',innerWidth/2,innerHeight/2);
   const root=widget?.querySelector('[data-fd-dashboard]');
-  if(root&&section==='checks')root.dataset.fdStart=section;
+  if(root&&target){
+    root.dataset.fdStart=section;
+    if(existing){
+      if(widget.hidden)setWidgetVisibilityState(widget,false);
+      bringWidgetToFront(widget);
+      openWidgetScreen(widget);
+    }
+    if(phoneDisplay()&&widget.dataset.flowState==='icon')setWidgetFocus(widget,true,true);
+    if(existing)requestAnimationFrame(()=>FD.openSection(root,section));
+  }
   return widget;
 };
 // Compatibility for saved layouts; these types are no longer offered as standalone widgets.

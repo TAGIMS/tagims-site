@@ -33,8 +33,24 @@ async function directReceipt(scope,person,f,id){
   return mutate(scope,(rows,put)=>{
     const existing=rows.find(r=>r.id===id);
     if(existing)return existing;
-    const receipt={id,type:'receipt',standalone:true,direct:true,invoice:person,amount,date:f.date,
+    const receipt={id,type:'receipt',invoice:person,amount,date:f.date,
       created:new Date().toISOString(),method:f.method,reference:f.reference.trim(),purpose:f.purpose.trim()};
+    if(person.projectId){
+      const project=OpsStore.data.projects.find(p=>p.id===person.projectId);
+      if(!project||OpsStore.mode!=='demo'&&project.owner_id!==OpsStore.user?.id)throw Error('Reopen this project as its owner.');
+      if(applyCredits(rows).some(r=>r.type==='invoice'&&r.projectId===project.id&&['issued','partial'].includes(r.status)&&balance(r)>0))
+        throw Error('An invoice is now open. Reopen Payments to apply the payment to it.');
+      receipt.projectId=project.id;
+      if(f.estimate){
+        const estimate=window.HubDocuments.paymentEstimates(rows,project.id).find(r=>r.id===f.estimate);
+        if(!estimate||amount>estimate.available)throw Error('Check the unbilled estimate balance or choose Project only.');
+        receipt.invoice={...person,estimateId:estimate.id};
+      }
+      const figures=window.OpsWidgets.projectTotals(project.id);
+      if(f.accounting!=='match'&&figures.remaining!=null&&amount>figures.remaining)
+        throw Error('The payment exceeds the remaining project balance. Check Financials first.');
+      snapshotPayment(receipt,rows,f.accounting);
+    }else Object.assign(receipt,{standalone:true,direct:true});
     numberReceipts([...rows,receipt],put);return receipt;
   });
 }
@@ -117,6 +133,45 @@ function invoiceNumber(rows,reference){
 async function nextInvoiceNumber(scope,reference){
   return invoiceNumber((await read()).filter(r=>r.owner===scope),reference);
 }
+// Older project invoices defaulted to "Final payment" after any previous bill.
+// Correct display copies only. Keep the ledger and its original PDF untouched.
+const invoiceLabels=new WeakMap();
+function invoiceView(inv,rows){
+  if(!inv||inv.billingMode||inv.standalone||inv.changeId||inv.type!=='invoice'||inv.status==='draft'||
+      !inv.projectId||!inv.estimateId||inv.items?.length!==1||inv.items[0].description!=='Final payment'||
+      !Number.isSafeInteger(inv.estimateTotal)||!Array.isArray(inv.billingPayments))return inv;
+  if(invoiceLabels.has(inv))return inv;
+  const previous=inv.billingPayments.reduce((n,p)=>n+p.amount,0);
+  let billed=previous;
+  if(rows&&inv.created){
+    // Earlier open invoices count too, but receipts against those same bills
+    // must not be deducted twice. Ignore activity after this invoice was issued.
+    const earlier=rows.filter(r=>r.created&&r.created<inv.created&&(!r.deleted||r.deleted>inv.created));
+    const bills=earlier.filter(r=>r.type==='invoice'&&r.estimateId===inv.estimateId&&r.status!=='draft');
+    const ids=new Set(bills.map(r=>r.id));
+    const separate=earlier.filter(r=>r.type==='receipt'&&r.invoice?.estimateId===inv.estimateId&&!ids.has(r.invoiceId));
+    billed=Math.max(previous,bills.reduce((n,b)=>n+total(b),0)+separate.reduce((n,r)=>n+r.amount,0));
+  }
+  const partial=inv.paid>0&&balance(inv)>0;
+  const progress=partial||billed+total(inv)<inv.estimateTotal;
+  const view=progress?{...inv,items:[{...inv.items[0],description:'Progress payment'}]}:inv;
+  invoiceLabels.set(view,progress);
+  return view;
+}
+const correctedInvoice=inv=>invoiceLabels.get(inv)===true;
+function paymentPurpose(row){
+  const inv=invoiceView(row.invoice);
+  return row.purpose==='Final payment'&&correctedInvoice(inv)?'Progress payment':row.purpose;
+}
+function documentView(row,rows){
+  if(row.type==='invoice')return invoiceView(row,rows);
+  if(row.type!=='receipt'||!row.invoice)return row;
+  const invoice=invoiceView(row.invoice,rows);
+  if(invoice===row.invoice)return row;
+  const view={...row,invoice};
+  view.purpose=paymentPurpose(view);
+  return view;
+}
 async function list(scope=owner()){
 let rows=(await read()).filter(r=>r.owner===scope);
 if(rows.some(needsReceiptNumber)){
@@ -126,7 +181,7 @@ if(rows.some(needsReceiptNumber)){
 if(rows.some(r=>r.type==='invoice'&&draftRepair(r,rows.find(e=>e.id===r.estimateId)))){
 await mutate(scope,(current,put)=>{for(const inv of current.filter(r=>r.type==='invoice')){const repaired=draftRepair(inv,current.find(e=>e.id===inv.estimateId));if(repaired)put(repaired);}});
 rows=(await read()).filter(r=>r.owner===scope);
-}return applyCredits(rows);
+}return applyCredits(rows).map(row=>documentView(row,rows));
 }
 async function get(id,scope=owner()){const r=(await list(scope)).find(r=>r.id===id);if(!r)throw Error('Document not found in this workspace.');return r;}
 function lines(items){const buckets=[];for(const item of items){if(!item.str?.trim())continue;const y=item.transform[5];let row=buckets.find(r=>Math.abs(r.y-y)<2);if(!row)buckets.push(row={y,items:[]});row.items.push(item);}return buckets.sort((a,b)=>b.y-a.y).map(r=>r.items.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str).join(' ').normalize('NFKC').replace(/\s+/g,' ').trim()).filter(Boolean);}
@@ -241,6 +296,21 @@ function projectAtPayment(record,rows,newPayment=false){
   if(!Number.isSafeInteger(received)||received<record.amount||price<0)return null;
   return {total:price,received};
 }
+// Invoice payments and payments collected between invoices share one accounting rule.
+function snapshotPayment(receipt,rows,accounting){
+  if(accounting==='match'){
+    const inv=receipt.invoice,id=inv.projectId,figures=id&&window.OpsWidgets?.projectTotals(id);
+    const cached=window.HubJobTotals?.(id);
+    if(!figures||inv.standalone)throw Error('Reopen this project to check Financials.');
+    const matched=rows.filter(r=>!r.deleted&&r.type==='receipt'&&(r.projectId||r.invoice?.projectId)===id)
+      .reduce((sum,r)=>sum+(r.matchedManual||0),0);
+    const available=figures.received-figures.auto.received-matched+(cached?.matchedManual||0);
+    if(receipt.amount>available)throw Error('This exceeds the amount already in Financials. Review payments first.');
+    receipt.matchedManual=receipt.amount;
+  }
+  const snapshot=projectAtPayment(receipt,rows,true);
+  if(snapshot)receipt.projectAtPayment=snapshot;
+}
 async function pay(id,payment,scope=owner()){
   if(typeof payment.token!=='string'||!payment.token)throw Error('Payment request needs an identifier.');
   return mutate(scope,(rows,put)=>{
@@ -257,20 +327,9 @@ async function pay(id,payment,scope=owner()){
     const receipt={id:crypto.randomUUID(),type:'receipt',invoiceId:id,amount,date:payment.date,
       method:String(payment.method||'Other'),reference:String(payment.reference||''),purpose:String(payment.purpose||''),
       token:payment.token,invoice:clone(next),created:new Date().toISOString()};
-    if(payment.accounting==='match'){
-      const id=inv.projectId,figures=id&&window.OpsWidgets?.projectTotals(id);
-      const cached=window.HubJobTotals?.(id);
-      if(!figures||!cached||inv.standalone)throw Error('Reopen this project to check Financials.');
-      const matched=rows.filter(r=>!r.deleted&&r.type==='receipt'&&(r.projectId||r.invoice?.projectId)===id)
-        .reduce((sum,r)=>sum+(r.matchedManual||0),0);
-      const available=figures.received-figures.auto.received-matched+(cached.matchedManual||0);
-      if(amount>available)throw Error('This exceeds the amount already in Financials. Review payments first.');
-      receipt.matchedManual=amount;
-    }
     const later=rows.filter(r=>!r.deleted&&r.type==='receipt'&&r.invoiceId===id&&r.date>payment.date);
     if(later.length)receipt.invoicePaidAtPayment=next.paid-later.reduce((sum,r)=>sum+r.amount,0);
-    const snapshot=projectAtPayment(receipt,rows,true);
-    if(snapshot)receipt.projectAtPayment=snapshot;
+    snapshotPayment(receipt,rows,payment.accounting);
     delete next.creditApplied;
     put(next);
     numberReceipts([...rows,receipt],put);
@@ -311,6 +370,7 @@ function receiptCharges(inv,invoiceTotal){
 
 // Both sizes use the same payment snapshot and layout. Measurements are in CSS px.
 async function receiptPdf(record,format='letter'){
+  record=documentView(record);
   const {PDFDocument,StandardFonts,rgb,setCharacterSpacing,pushGraphicsState,popGraphicsState}=PDFLib;
   const doc=await PDFDocument.create(),inv=record.invoice||{},phone=format!=='letter';
   const [normal,bold,logo]=await Promise.all([doc.embedFont(StandardFonts.Helvetica),
@@ -452,7 +512,7 @@ async function receiptPdf(record,format='letter'){
   const sumRows=Number(invoiceTotal!=null||!!showProject)+Number(prior>0)+Number(!project&&!!inv.creditApplied);
   const beforeTender=phone?19:tight?12:compact?18:24;
   const tenderH=(phone?79:tight?66:87)+(tenderLines-1)*18;
-  const bandH=phone?54:tight?54:64,afterBand=balance==null?0:(phone?34:37)+(settled?22:0);
+  const bandH=phone?54:tight?54:64,afterBand=balance==null?0:(phone?34:37)+(settled||balance>0?22:0);
   const summaryH=sumH*sumRows+beforeTender+tenderH+bandH+afterBand;
   const tableHeading=()=>{
     label('DESCRIPTION',inset,y+20);label('AMOUNT',right,y+20,'right');
@@ -537,16 +597,24 @@ async function receiptPdf(record,format='letter'){
     text(balance<0?'Credit balance':invoiceOnly?'Invoice balance':'Remaining balance',inset,y+29,phone?12:14);
     text(money(Math.abs(balance)),right,y+29,phone?13:14,bold,'right');
     if(settled)text('Paid in full',right,y+49,phone?11:12,bold,'right',rgb(.1,.38,.25));
+    else if(balance>0)text("The balance is due at the next milestone. We'll issue a new invoice then.",inset,y+49,phone?11:12,normal,'left',muted);
     y+=afterBand;
   }
   finish(true);
   return new Blob([await doc.save()],{type:'application/pdf'});
 }
-const invoiceDesign=2;
+const invoiceDesign=3;
+// Older grouped invoices can be redrawn from their original line items.
+// Never infer sections from a later revision of the estimate.
+function needsInvoiceIndent(row){
+  if(row.type!=='invoice'||row.pdfDesign>=invoiceDesign||!row.file)return false;
+  const items=row.estimateSubjects?.length?row.estimateSubjects:row.items;
+  return items?.some(i=>i.section||i.amount==null&&i.description);
+}
 async function pdf(record,previewPage=0){
 if(isReceipt(record))return receiptPdf(record,previewPage?'preview':'letter');
 const {PDFDocument,StandardFonts,rgb}=PDFLib,doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);let page,y;const ascii=s=>String(s??'').normalize('NFKC').replace(/[–—]/g,'-').replace(/×/g,'x').replace(/•/g,'-').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[^\x20-\x7e\n]/g,'?');function fresh(){page=doc.addPage([612,792]);y=744;}fresh();function line(text,size=11,weight=false){text=ascii(text);const f=weight?bold:font;for(const raw of text.split('\n')){let current='';for(const word of raw.split(/\s+/)){if(f.widthOfTextAtSize((current?current+' ':'')+word,size)>500&&current){draw(current);current='';}for(const char of word){if(f.widthOfTextAtSize(current+char,size)>500){draw(current);current='';}current+=char;}current+=' ';}draw(current.trim());}function draw(value){if(y<55)fresh();page.drawText(value,{x:50,y,size,font:f,color:rgb(.1,.14,.2)});y-=size+5;}}
-const inv=record;await invoicePage();
+const inv=invoiceView(record);await invoicePage();
 {if(inv.notes){line('');line('Payment terms',12,true);line(inv.notes);}if(inv.contract){fresh();line(inv.contractName||'Contract',16,true);line(inv.contract);}if(inv.documentNotes){line('');line('Notes',12,true);line(inv.documentNotes);}if(inv.showClientSignature)line('Client signature ____________________ Date __________');if(inv.showMySignature)line('Contractor signature ________________ Date __________');}
 async function invoicePage(){
   const change=inv.type==='change',draft=inv.status==='draft',left=40,right=572;
@@ -630,11 +698,12 @@ async function invoicePage(){
     text('AMOUNT',right-8,y-15,8,bold,mid,true);y-=23;
   }
   head();
-  let lastSection='',rowCount=0;
-  const item=(name,description,amount,qty,cost)=>{
+  let lastSection='',underHeader=false,rowCount=0;
+  const item=(name,description,amount,qty,cost,child=false)=>{
     const group=amount==null&&!!name;
-    const chunks=[...wrap(name,descWidth,9.5,group?bold:font).map(value=>({value})),
-      ...wrap(description,descWidth,8.5).map(value=>({value,detail:true}))];
+    const indent=child&&!change&&!group?16:0;
+    const chunks=[...wrap(name,descWidth-indent,9.5,group?bold:font).map(value=>({value})),
+      ...wrap(description,descWidth-indent,8.5).map(value=>({value,detail:true}))];
     if(!chunks.length)chunks.push({value:''});
     if(y-Math.min(8+12*chunks.length+(group?rowHeight:0),75)<52){next();head();}
     let first=true;
@@ -643,7 +712,7 @@ async function invoicePage(){
       const part=chunks.splice(0,Math.max(1,Math.floor((y-60)/12))),h=Math.max(rowHeight,part.length*12+6);
       if(group)fill(left,y,right-left,h,rgb(.973,.976,.979));
       const baseline=y-(part.length===1?h/2+3:12);
-      part.forEach(({value,detail},j)=>text(value,left+8,baseline-j*12,detail?8.5:9.5,group?bold:font,detail?mid:ink));
+      part.forEach(({value,detail},j)=>text(value,left+8+indent,baseline-j*12,detail?8.5:9.5,group?bold:font,detail?mid:ink));
       if(first&&amount!=null){
         if(costs){
           text(qty??1,386,baseline,9,font,mid,true,39);
@@ -657,8 +726,11 @@ async function invoicePage(){
   };
   for(const i of items){
     if(i.section&&i.section!==lastSection)item(i.section);
+    // Imported item groups have an unpriced header. Native items carry a section name.
+    if(i.amount==null&&i.description)underHeader=true;
+    if(i.section||i.description==='Approved credit')underHeader=false;
     lastSection=i.section;
-    item(i.description,scope?'':i.details,Number.isSafeInteger(i.amount)?i.amount:null,i.quantity,i.cost);
+    item(i.description,scope?'':i.details,Number.isSafeInteger(i.amount)?i.amount:null,i.quantity,i.cost,!!i.section||underHeader);
   }
   const invoiceTotal=total(inv),credit=inv.creditApplied||0,sum=scope?inv.estimateTotal:invoiceTotal;
   const tax=(scope?inv.estimateTax:inv.tax)||0,discount=(scope?inv.estimateDiscount:inv.discount)||0;
@@ -740,6 +812,14 @@ function download(blob,name){const url=URL.createObjectURL(blob),a=document.crea
 const field=(name,label,value='',type='text')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${type==='number'?'min="0" step="0.01"':''}></label>`;
 const area=(name,label,value='')=>`<label>${label}<textarea name="${name}" rows="3">${esc(value)}</textarea></label>`;
 const button=(label,action,id='')=>`<button type="button" data-doc-action="${action}" data-doc-id="${esc(id)}">${label}</button>`;
+function receiptTrash(row,project=false){
+  const action=project?'data-bill="removePayment" data-id':'data-doc-action="removePayment" data-doc-id';
+  return `<button type="button" class="receipt-trash" ${action}="${esc(row.id)}" aria-haspopup="dialog"
+    aria-label="Delete receipt #${esc(row.number)} and its payment" title="Delete receipt and payment">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>
+    </svg></button>`;
+}
 function error(el,e){const target=el.querySelector('[data-doc-status]');if(target){target.textContent=e.message||String(e);target.setAttribute('role','alert');}}
 const billingTabs={estimates:'Estimates',invoices:'Invoices',changes:'Change orders',receipts:'Receipts'};
 function billingRecords(rows,tab,allowed,split,targetJob){
@@ -840,7 +920,7 @@ function listRow(record){
   actions+=HubNotices.controls(record);
   if(split)return `<div class="estimate-heading"><div>${deliveryTag(record)}<strong>${esc(title)}</strong><small>${esc(meta)}</small></div><strong>${amount==null?'—':money(amount)}</strong></div>
     <div class="estimate-actions"><select aria-label="Estimate status" data-decision="${decision(record)}">${decisions.map(v=>`<option ${v===decision(record)?'selected':''}>${v}</option>`).join('')}</select>${actions}</div>`;
-  const remove=receipt?'':`<footer class="paper-bottom">${button(estimates?'Delete estimate':'Delete invoice','delete',record.id)}</footer>`;
+  const remove=`<footer class="paper-bottom">${receipt?receiptTrash(record):button(estimates?'Delete estimate':'Delete invoice','delete',record.id)}</footer>`;
   return `<article class="bc-doc" data-paper="${esc(record.id)}"><div><strong>${esc(title)}</strong><small>${esc(meta)}</small></div><span class="bc-state" ${due(record)?'data-when="late"':''}>${esc(state)}</span><div class="bc-amount"><strong>${amount==null?'—':money(amount)}</strong><small>${esc(sub)}</small></div><div class="bc-actions">${actions}</div>${remove}</article>`;
 }
 const stats=estimates?'':`<div class="bc-stats">${metric('Outstanding',sum(invoices))}${metric('Overdue',sum(overdue))}${metric('Unpaid invoices',invoices.length)}${metric('Receipts',docs.filter(r=>r.type==='receipt').length)}</div>`;
@@ -908,7 +988,7 @@ function drawList(){
     return r.type==='invoice'&&(view.filter==='all'||view.filter===r.status||(view.filter==='open'&&outstanding(r))||(view.filter==='late'&&due(r)));
   });
   el.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.filter===view.filter)));
-  const empty=split?(q?'No matching documents.':'No '+billingTabs[tab].toLowerCase()+' in this view.'):q?'No matches. Try a client, project or document number.':view.filter==='receipt'?'Record a payment on an issued invoice to create a receipt.':view.filter!=='all'?'No documents in this view.':estimates?'Import a PDF or create an estimate above.':'To create an invoice, open a project’s estimate and choose Create invoice.';
+  const empty=split?(q?'No matching documents.':'No '+billingTabs[tab].toLowerCase()+' in this view.'):q?'No matches. Try a client, project or document number.':view.filter==='receipt'?'Record a payment on an issued invoice to create a receipt.':view.filter!=='all'?'No documents in this view.':estimates?'Import a PDF or create an estimate above.':'Open the project’s Invoices tab and choose Generate Invoice.';
   if(split){
     const rail=el.querySelector('.estimate-list'),focus=el.querySelector('.estimate-focus');
     const selected=list.find(r=>r.id===view.selected)||list[0];
@@ -931,6 +1011,7 @@ function drawList(){
       if(!r)return;
       if(!estimates){
         focus.append(sheetFor(r,scope,billingTabs[tab]));
+        if(r.type==='receipt')focus.insertAdjacentHTML('beforeend','<footer class="paper-bottom">'+receiptTrash(r)+'</footer>');
         if(r.type==='invoice')focus.insertAdjacentHTML('beforeend','<div class="estimate-remove">'+button('Delete invoice','delete',r.id)+'</div>');
         return;
       }
@@ -1050,7 +1131,7 @@ async function edit(el,id,scope){const inv=await get(id,scope),rows=await list(s
 el.scrollTop=0;}
 function itemMarkup(i,index){return `<div class="doc-item" data-doc-item><div class="ops-form-grid">${field('description','Description',i.description)}${field('amount','Amount',(i.amount/100).toFixed(2),'number')}</div>${area('details','Scope',i.details)}${button('Remove','removeItem')}</div>`;}
 function draft(form){const f=new FormData(form),patch={};for(const k of ['seller','client','sellerDetails','clientDetails','project','projectId','clientEmail','date','due','notes'])patch[k]=String(f.get(k)||'').trim();patch.tax=cents(f.get('tax'));patch.discount=cents(f.get('discount'));patch.items=[...form.querySelectorAll('[data-doc-item]')].map(row=>({description:row.querySelector('[name=description]').value.trim(),details:row.querySelector('[name=details]').value.trim(),amount:cents(row.querySelector('[name=amount]').value)}));return patch;}
-async function handle(el,event,scope){const b=event.target.closest('[data-doc-action]');if(!b)return;event.preventDefault();event.stopPropagation();if(el._docBusy)return;const act=b.dataset.docAction,id=b.dataset.docId;if(owner()!==scope){error(el,'Account changed. Reopen this section.');return;}if(act==='close'){if(el._targetJob)return OpsWidgets.openProject(el._targetJob,'invoices');el.scrollTop=0;el.querySelector('[data-doc-editor]').innerHTML='';return;}if(act==='addItem'){el.querySelector('[data-doc-items]').insertAdjacentHTML('beforeend',itemMarkup({description:'',details:'',amount:0}));return;}if(act==='removeItem'){b.closest('[data-doc-item]').remove();return;}el._docBusy=true;b.disabled=true;try{if(act==='estimates')OpsWidgets.openBusinessSection('opsEstimateImport');else if(['preview','collect','link'].includes(act))await HubDocuments.showRecord(el,act,id,scope);else if(act==='approvalArchive')await HubApproval.archive(el);else if(act==='newEstimate'||act==='openEstimate')await HubEstimateBuilder.open(el,act==='openEstimate'?id:null);else if(act==='sendEstimate')await HubApproval.open(el,await get(id,scope));else if(act==='delete'){const item=await get(id,scope);if(confirm('Delete '+item.type+' '+(item.number||item.fileName||'')+'?'+(item.paid?' Recorded payments and receipts will be kept.':''))){await removeDocument(id,scope);await reload(el,scope);}}else if(act==='open')await edit(el,id,scope);else if(act==='source'){const r=(await read()).find(r=>r.id===id&&r.owner===scope);if(!r)throw Error('Original estimate not found.');if(r.native)download(await HubEstimateBuilder.pdf(r),'Estimate-'+r.number+'.pdf');else download(r.file,r.fileName);}else if(act==='pdf'){const r=await get(id,scope);download(await sourceBlob(r),r.number+'.pdf');}else if(act==='save'||act==='issue'){const form=el.querySelector('[data-doc-draft]');if(!form.reportValidity())return;if(act==='issue'&&!form.querySelector('[name=reviewed]').checked)throw Error('Review the invoice details before issuing.');const inv=el._docInvoice;await saveDraft(inv.id,draft(form),inv.revision,act==='issue',scope);if(act==='issue'&&el._targetJob)return OpsWidgets.openProject(el._targetJob,'invoices');await reload(el,scope);await edit(el,inv.id,scope);}else if(act==='pay'){const form=el.querySelector('[data-doc-payment]');if(!form.reportValidity())return;form._token??=crypto.randomUUID();const receipt=await pay(id,{...Object.fromEntries(new FormData(form)),token:form._token},scope);await reload(el,scope);await edit(el,id,scope);download(await pdf(receipt),receipt.number+'.pdf');}}catch(e){error(el,e);}finally{el._docBusy=false;b.disabled=false;}}
+async function handle(el,event,scope){const b=event.target.closest('[data-doc-action]');if(!b)return;event.preventDefault();event.stopPropagation();if(el._docBusy)return;const act=b.dataset.docAction,id=b.dataset.docId;if(owner()!==scope){error(el,'Account changed. Reopen this section.');return;}if(act==='close'){if(el._targetJob)return OpsWidgets.openProject(el._targetJob,'invoices');el.scrollTop=0;el.querySelector('[data-doc-editor]').innerHTML='';return;}if(act==='addItem'){el.querySelector('[data-doc-items]').insertAdjacentHTML('beforeend',itemMarkup({description:'',details:'',amount:0}));return;}if(act==='removeItem'){b.closest('[data-doc-item]').remove();return;}el._docBusy=true;b.disabled=true;try{if(act==='estimates')OpsWidgets.openBusinessSection('opsEstimateImport');else if(['preview','collect','link','removePayment'].includes(act))await HubDocuments.showRecord(el,act,id,scope);else if(act==='approvalArchive')await HubApproval.archive(el);else if(act==='newEstimate'||act==='openEstimate')await HubEstimateBuilder.open(el,act==='openEstimate'?id:null);else if(act==='sendEstimate')await HubApproval.open(el,await get(id,scope));else if(act==='delete'){const item=await get(id,scope);if(confirm('Delete '+item.type+' '+(item.number||item.fileName||'')+'?'+(item.paid?' Recorded payments and receipts will be kept.':''))){await removeDocument(id,scope);await reload(el,scope);}}else if(act==='open')await edit(el,id,scope);else if(act==='source'){const r=(await read()).find(r=>r.id===id&&r.owner===scope);if(!r)throw Error('Original estimate not found.');if(r.native)download(await HubEstimateBuilder.pdf(r),'Estimate-'+r.number+'.pdf');else download(r.file,r.fileName);}else if(act==='pdf'){const r=await get(id,scope);download(await sourceBlob(r),r.number+'.pdf');}else if(act==='save'||act==='issue'){const form=el.querySelector('[data-doc-draft]');if(!form.reportValidity())return;if(act==='issue'&&!form.querySelector('[name=reviewed]').checked)throw Error('Review the invoice details before issuing.');const inv=el._docInvoice;await saveDraft(inv.id,draft(form),inv.revision,act==='issue',scope);if(act==='issue'&&el._targetJob)return OpsWidgets.openProject(el._targetJob,'invoices');await reload(el,scope);await edit(el,inv.id,scope);}else if(act==='pay'){const form=el.querySelector('[data-doc-payment]');if(!form.reportValidity())return;form._token??=crypto.randomUUID();const receipt=await pay(id,{...Object.fromEntries(new FormData(form)),token:form._token},scope);await reload(el,scope);await edit(el,id,scope);download(await pdf(receipt),receipt.number+'.pdf');}}catch(e){error(el,e);}finally{el._docBusy=false;b.disabled=false;}}
 async function removeDocument(id,scope=owner(),projectId){const document=await get(id,scope);await window.HubApproval?.beforeDelete(document,scope);return mutate(scope,(rows,put)=>{const record=rows.find(r=>r.id===id&&!r.deleted);if(!record||(projectId && (record.projectId!==projectId || record.type!=='invoice'))||!['invoice','estimate'].includes(record.type))throw Error('Document not found.');put({...record,deleted:new Date().toISOString(),revision:(record.revision||0)+1});});}
 
   // Browser billing has a separate database from shared project records.
@@ -1162,9 +1243,10 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       }
       return receiptPreviews.get(row);
     }
+    if(row.type==='invoice')row=invoiceView(row);
     if(row.type==='invoice'&&row.creditApplied)return pdf(row,previewPage);
     // Re-render older Hub invoices from their issued snapshots. Leave source PDFs intact.
-    if(row.type==='invoice'&&row.file&&row.items?.length&&!row.pdfDesign){
+    if(row.type==='invoice'&&row.items?.length&&(correctedInvoice(row)||needsInvoiceIndent(row)||row.file&&!row.pdfDesign)){
       return pdf({...row,paid:0,status:'issued'},previewPage);
     }
     if(row.file)return row.file;
@@ -1283,7 +1365,7 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       if(!this.isConnected||this.scope!==owner()||this.url)return;
       const row=this.row;
       const key=JSON.stringify([this.scope,row.type,row.id,row.revision,row.updated,row.hash,row.type==='invoice'?invoiceDesign:null,row.status,row.paid,row.creditApplied,row.file?.size,
-        row.receiptVersion,row.number,row.type==='projectPaymentCopy'?row.invoice:null,
+        row.receiptVersion,row.number,correctedInvoice(row),row.purpose,row.type==='projectPaymentCopy'?row.invoice:null,
         isReceipt(row)&&!row.standalone?row.projectAtPayment||window.OpsWidgets?.projectTotals(row.projectId||row.invoice?.projectId):null,this.page]);
       this.key=key;
       const cached=pageCache.get(key);
@@ -1387,7 +1469,7 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       if(footer)card.append(footer);
     }
   }
-  window.HubDocuments={billingTabs,billingDirectory,openBillingTab,brandLogo,issueSolo,directReceipt,balance,invoiceDesign,isReceipt,numberReceipts,receiptPdf,sourceBlob,sheetFor,addSheets,billingBackup,inspectBackup,invoiceNumber,nextInvoiceNumber,render,importPdf,extract,parse,list,get,saveDraft,pay,pdf,total,cents,owner,mutate,reload,edit,download,removeDocument};
+  window.HubDocuments={billingTabs,billingDirectory,openBillingTab,brandLogo,issueSolo,directReceipt,balance,invoiceDesign,isReceipt,numberReceipts,receiptPdf,receiptTrash,sourceBlob,sheetFor,addSheets,billingBackup,inspectBackup,invoiceNumber,nextInvoiceNumber,render,importPdf,extract,parse,list,get,saveDraft,pay,pdf,total,cents,owner,mutate,reload,edit,download,removeDocument,paymentPurpose,correctedInvoice,needsInvoiceIndent};
 })();
 
 (() => {
@@ -1462,6 +1544,12 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       return [via+' sent · '+new Date(sent[0].sentAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})+
         (pending?' · Unconfirmed':''),'sent'];
     }
+    function historyLabel(key,compact){
+      const [detail,status]=describe(key);
+      const text=compact?(status==='sent'?'Sent':'Not sent'):detail;
+      const title=compact&&status!=='none'?detail+' · View notification history':'Notification history';
+      return {text,status,title};
+    }
     function sync(rows){
       account=docs.owner();
       activity=rows.filter(r=>r.type==='notification').sort((a,b)=>String(b.sentAt||b.created).localeCompare(String(a.sentAt||a.created)));
@@ -1471,17 +1559,29 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
         records.get(n.key).push(n);
       }
       for(const button of document.querySelectorAll('[data-notice-key]')){
-        const [text,status]=describe(button.dataset.noticeKey);
-        button.textContent=text;button.dataset.delivery=status;
+        const {text,status,title}=historyLabel(button.dataset.noticeKey,button.hasAttribute('data-send-status'));
+        button.textContent=text;button.dataset.delivery=status;button.title=title;
       }
     }
-    function controls(r){
+    function controls(r,estimateActions=null){
       const attrs=' data-notice-id="'+escape(r.id)+'" data-notice-kind="'+escape(r.type)+'"';
       const download='<button type="button" data-quick-pdf'+attrs+'>Download</button>';
       if(r.type==='invoice'&&r.status==='draft')return download;
-      const key=version(r),[text,status]=describe(key);
-      return download+'<button type="button" data-send-client'+attrs+'>Send to client</button>'+
-        '<button type="button" data-notice-key="'+escape(key)+'" data-delivery="'+status+'" title="Notification history">'+escape(text)+'</button>';
+      const compact=r.type==='estimate'&&estimateActions!==null;
+      const key=version(r),{text,status,title:tip}=historyLabel(key,compact);
+      const send='<button type="button" data-send-client'+attrs+'>Send to client</button>';
+      const history='<button type="button" data-notice-key="'+escape(key)+'" data-delivery="'+status+'" title="'+escape(tip)+'"'+(compact?' data-send-status aria-haspopup="dialog"':'')+'>'+escape(text)+'</button>';
+      if(compact){
+        const tool=(label,action)=>'<button type="button" '+action+' aria-label="'+label+'" title="'+label+'"></button>';
+        const id=' data-id="'+escape(r.id)+'"';
+        return '<div class="bc-actions estimate-actions" role="group" aria-label="Estimate actions">'+
+          '<div class="estimate-main">'+estimateActions+send+history+'</div>'+
+          '<div class="estimate-tools">'+
+          (r.native?tool('Edit estimate','data-bill="native"'+id):'')+
+          tool('View &amp; print','data-bill="view"'+id)+tool('Download PDF','data-quick-pdf'+attrs)+
+          '</div></div>';
+      }
+      return download+send+history;
     }
     async function resolve(button,scope){
       const id=button.dataset.noticeId,kind=button.dataset.noticeKind,host=button.closest('hub-job-docs');
@@ -2130,6 +2230,118 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
     }
     return billed;
   }
+  function estimatePrice(row){
+    return row.native?HubEstimateBuilder.totals(row).total:row.quoted??row.parsed?.expected;
+  }
+  const estimateRef=row=>row.reference||row.number||row.parsed?.reference||'';
+  // An estimate-linked receipt also reduces the amount available to invoice later.
+  docs.paymentEstimates=(rows,projectId)=>rows
+    .filter(r=>!r.deleted&&r.type==='estimate'&&r.projectId===projectId&&Number.isSafeInteger(estimatePrice(r))&&
+      r.estimateDecision!=='Declined'&&r.status!=='declined'&&!rows.some(x=>!x.deleted&&x.type==='invoice'&&x.estimateId===r.id&&x.status==='draft'))
+    .map(r=>({id:r.id,label:estimateRef(r)||r.fileName||'Estimate',available:estimatePrice(r)-credited(r)-billedForEstimate(rows,r.id)}))
+    .filter(r=>r.available>0);
+
+  // Older imported estimates keep the printed schedule in their notes. Only
+  // prefill a milestone when the rows reconcile to the estimate to the cent.
+  function printedSchedule(notes,price,deposit){
+    const lines=String(notes||'').trim().split(/\r?\n/);
+    if(!/^payment schedule\s*:?$/i.test(lines[0]))return [];
+    const steps=[];
+    let subtotal=0;
+    for(const line of lines.slice(1)){
+      if(!line.trim()||/^(milestone|payment|description)\s+(amount|total)$/i.test(line.trim()))continue;
+      const match=line.trim().match(/^([^$]+?)\s+\$([\d,]+\.\d{2})$/);
+      if(!match||/^(?:sub\s*)?total\b|^balance due\b/i.test(match[1]))break;
+      let amount;
+      try{amount=docs.cents(match[2]);}catch{return [];}
+      if(!amount)return [];
+      steps.push({label:match[1].trim(),amount,due:''});
+      subtotal+=amount;
+      if(subtotal>price)return [];
+    }
+    const includesDown=steps.some(s=>/\bdeposit\b|down payment/i.test(s.label));
+    if(includesDown&&deposit&&steps[0]?.amount!==deposit)return [];
+    if(subtotal===price&&(!deposit||includesDown||steps[0]?.amount===deposit))return steps;
+    return !includesDown&&subtotal+deposit===price?steps:[];
+  }
+
+  function invoicePlan(rows,row,match=false){
+    const price=estimatePrice(row),credit=credited(row),total=price-credit;
+    const billed=billedForEstimate(rows,row.id);
+    const figures=window.OpsWidgets.projectTotals(row.projectId);
+    // Invoices reserve their full issued amount. Do not bill a paid deposit or
+    // the unpaid part of an earlier invoice a second time.
+    let available=total-billed;
+    if(!match&&figures.remaining!=null&&
+        (row.useTotal||figures.total===total||rows.filter(x=>!x.deleted&&x.type==='estimate'&&x.projectId===row.projectId).length===1)){
+      const outstanding=rows.filter(x=>!x.deleted&&x.projectId===row.projectId&&openBill(x))
+        .reduce((sum,x)=>sum+docs.balance(x),0);
+      available=Math.min(available,figures.remaining-outstanding);
+    }
+    available=Math.max(0,available);
+    const schedule=row.schedule?.length?row.schedule:row.parsed?.schedule||[];
+    const deposit=row.down??docs.cents(row.deposit||row.parsed?.deposit||'0');
+    const steps=schedule.length?schedule.map(s=>({label:String(s.label||'').trim()||'Progress payment',
+      due:s.due||s.date||'',amount:docs.cents(s.amount||'0')})).filter(s=>s.amount>0):
+      printedSchedule(row.parsed?.notes,price,deposit);
+    const scheduled=steps.reduce((n,s)=>n+s.amount,0);
+    if(deposit>0&&!steps.some(s=>/\bdeposit\b|down payment/i.test(s.label))&&
+       !(steps[0]?.amount===deposit&&(scheduled>=price||/\binitial\b|\bupfront\b/i.test(steps[0].label)))){
+      steps.unshift({label:'Deposit',amount:deposit,due:''});
+    }
+    let covered=total-available,milestone=null;
+    for(const step of steps){
+      if(covered>=step.amount){covered-=step.amount;continue;}
+      milestone={...step,amount:Math.min(available,step.amount-covered),partial:covered>0};
+      break;
+    }
+    return {price,credit,total,billed,available,milestone,schedule};
+  }
+  function invoiceSources(rows,id){
+    return docs.paymentEstimates(rows,id).map(option=>({...option,
+      available:invoicePlan(rows,rows.find(r=>r.id===option.id)).available})).filter(option=>option.available>0);
+  }
+  function invoiceChoices(plan){
+    const m=plan.milestone;
+    const option=(key,title,hint,selected)=>'<label><input type="radio" name="billingMode" value="'+key+'" '+(selected?'checked':'')+' required>'+
+      '<span><b>'+title+'</b><small>'+escape(hint)+'</small></span></label>';
+    return '<fieldset class="invoice-modes"><legend>What do you want to invoice?</legend>'+
+      option('remaining','Remaining balance',money(plan.available),!m)+
+      option('milestone','Next milestone payment',m?m.label+' · '+money(m.amount):'Enter milestone details',!!m)+
+      option('custom','Custom amount','Enter an amount',false)+'</fieldset>';
+  }
+  function configureInvoice(dialog,plan){
+    const form=dialog.querySelector('form'),f=form.elements;
+    const m=plan.milestone,custom={},output=form.querySelector('[data-after-invoice]');
+    let last,autoDue=f.due.value;
+    function change(){
+      const mode=f.billingMode.value;
+      if(last)custom[last]={amount:f.amount.value,label:f.label.value};
+      const next=mode==='milestone'&&m;
+      const preset=mode==='remaining'?{amount:dollars(plan.available),label:plan.available===plan.total?'Project work':'Remaining balance'}:
+        next?{amount:dollars(m.amount),label:m.label}:{amount:'',label:mode==='custom'?'Progress payment':''};
+      f.amount.readOnly=mode==='remaining'||!!next;
+      f.amount.min='0.01';f.amount.max=dollars(plan.available);f.amount.inputMode='decimal';
+      f.amount.value=custom[mode]?.amount??preset.amount;
+      f.label.value=custom[mode]?.label??preset.label;
+      f.label.placeholder=mode==='milestone'?'Milestone name':'Description';
+      if(f.due.value===autoDue)f.due.value=autoDue=next&&next.due>=f.date.value?next.due:f.date.value;
+      last=mode;preview();
+    }
+    function preview(){
+      let amount=0;
+      try{amount=docs.cents(f.amount.value||'0');}catch{}
+      output.textContent=amount>plan.available?'Maximum available is '+money(plan.available):
+        'Left to invoice after this bill: '+money(plan.available-amount);
+    }
+    form.querySelector('.invoice-modes').addEventListener('change',change);
+    f.date.addEventListener('change',()=>{
+      f.due.min=f.date.value;
+      if(f.due.value&&f.due.value<f.date.value)f.due.value=autoDue=f.date.value;
+    });
+    f.amount.addEventListener('input',preview);
+    change();
+  }
 
   // Older ledger payments have no PDF record until explicitly printed.
   // Construct a read-only preview without inserting a receipt on page load.
@@ -2568,6 +2780,92 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
   }
   customElements.define('hub-materials',MaterialBook);
 
+  const receiptJob=r=>r.projectId||r.invoice?.projectId||'';
+  const ownsJob=id=>!id||OpsStore.mode==='demo'||OpsStore.data.projects.some(p=>p.id===id&&p.owner_id===OpsStore.user?.id);
+  // A receipt is the payment record. Keep its number reserved and reverse the
+  // cash on its invoice in the same transaction so neither can change twice.
+  function confirmPaymentRemoval(row,scope,after){
+    const job=receiptJob(row);
+    if(row.type!=='receipt'||row.deleted||scope!==docs.owner()||!ownsJob(job))
+      throw Error('Reopen the receipt as the account owner.');
+    const project=OpsStore.data.projects.find(p=>p.id===job);
+    const figures=project&&OpsWidgets.projectTotals(job);
+    const matched=!!row.matchedManual&&figures?.useManual;
+    const name=project?.name||row.invoice?.project||row.invoice?.client||'Payment';
+    const detail=['Receipt #'+row.number,row.date,row.method,row.reference,row.invoiceId&&row.invoice?.number?'Invoice #'+row.invoice.number:''].filter(Boolean).join(' · ');
+    const balance=matched?'This payment was matched to an amount already entered in Financials. That manual amount will stay in place.':
+      figures?.remaining!=null?'Project balance after deletion <strong>'+money(figures.remaining+row.amount)+'</strong>.':
+      'The payment will be removed from the amount received.';
+    const message='<div class="bill-context"><strong>'+escape(name)+'</strong><span>'+escape(detail)+'</span></div>'+
+      '<p>Delete the <strong>'+money(row.amount)+'</strong> payment and its receipt? '+
+      (row.invoiceId?'Any linked invoice will be kept and its balance recalculated.':'')+'</p>'+
+      '<p>'+balance+'</p><small>This corrects your records. No refund or client notification will be sent.</small>';
+    const modal=review('Delete payment and receipt?',message,'Delete both',async()=>{
+      await docs.mutate(scope,(rows,put)=>{
+        const saved=rows.find(r=>r.id===row.id&&r.type==='receipt'&&!r.deleted);
+        if(!saved||!ownsJob(job)||receiptJob(saved)!==job||saved.invoiceId!==row.invoiceId||
+            saved.number!==row.number||saved.amount!==row.amount||saved.matchedManual!==row.matchedManual||
+            !Number.isSafeInteger(saved.amount)||saved.amount<=0)
+          throw Error('The payment changed or was already deleted. Reopen Payments.');
+        const inv=saved.invoiceId&&rows.find(i=>i.type==='invoice'&&i.id===saved.invoiceId&&!i.deleted);
+        if(inv){
+          if((inv.projectId||'')!==job||inv.status==='draft'||!Number.isSafeInteger(inv.paid)||inv.paid<saved.amount)
+            throw Error('The invoice and payment no longer agree. Check the invoice first.');
+          const paid=inv.paid-saved.amount;
+          const next={...inv,paid,status:paid===0?'issued':paid===docs.total(inv)?'paid':'partial',revision:(inv.revision||0)+1};
+          delete next.creditApplied;
+          put(next);
+        }
+        put({...saved,deleted:new Date().toISOString(),revision:(saved.revision||0)+1});
+      });
+      if(after&&scope===docs.owner())await after();
+    });
+    modal.classList.add('job-bill-dialog','payment-removal');
+    modal.querySelector('button[type=button]').focus();
+  }
+  function paymentPanel(project,totals,open,receipts,legacy,when){
+    const owner=OpsStore.mode==='demo'||project.owner_id===OpsStore.user?.id;
+    const canRecord=owner||open.length>0;
+    const known=totals.total!=null,credit=totals.remaining<0;
+    const percent=totals.total>0?Math.min(100,Math.max(0,totals.received/totals.total*100)):null;
+    const extra=totals.received-totals.auto.received;
+    const metric=(title,value)=>'<div><dt>'+title+'</dt><dd>'+escape(value)+'</dd></div>';
+    const heading=(title,count)=>'<h3>'+title+' <span>'+count+'</span></h3>';
+    const summary='<div class="pay-summary"><dl>'+
+      metric('Project total',known?money(totals.total):'Not set')+metric('Received',money(totals.received))+
+      metric(credit?'Client credit':'Balance left',known?money(Math.abs(totals.remaining)):'Not set')+'</dl>'+
+      (percent==null?'':'<div class="pay-track"><progress aria-label="Project payments collected" max="100" value="'+percent+'"></progress><span>'+Math.floor(percent)+'% collected</span></div>')+
+      (extra>0?'<p>'+money(extra)+' of the amount received was entered manually. Choose “Already included” when logging it.</p>':'')+'</div>';
+    const bills=open.slice().sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')).map(r=>{
+      const date=!r.due?'No due date':r.due===today()?'Due today':(r.due<today()?'Overdue · ':'Due ')+when(r.due);
+      const description=r.items.length===1?r.items[0].description:'';
+      return '<li><div class="pay-info"><strong>'+escape(description||'Invoice #'+r.number)+'</strong>'+
+        '<small>'+escape([description?'Invoice #'+r.number:'',date].filter(Boolean).join(' · '))+'</small></div>'+
+        '<b class="pay-sum">'+money(docs.balance(r))+'</b><div class="pay-links">'+button('view','View invoice',r.id)+
+        (open.length>1?button('pay','Apply payment',r.id):'')+'</div></li>';
+    }).join('');
+    // Receipts and older ledger payments share one chronological history.
+    // A printable copy of a ledger payment is not another payment.
+    const history=receipts.map(r=>({id:r.id,date:r.date,created:r.created,amount:r.amount,
+      purpose:docs.paymentPurpose(r)||r.invoice?.items?.[0]?.description||'Project payment',
+      method:r.method,ref:r.reference,invoice:r.invoice?.number})).concat(legacy.map(r=>({
+        id:r.id,date:r.date,created:r.created_at,amount:r.amount_cents,legacy:true,ref:r.reference,
+        purpose:({deposit:'Deposit',payment:'Progress payment',final:'Final payment'})[r.kind]||'Project payment'
+      }))).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.created||'').localeCompare(String(a.created||'')));
+    const payments=history.map(r=>{
+      const detail=[r.method,r.ref,r.invoice?'Invoice #'+r.invoice:''].filter(Boolean).join(' · ');
+      return '<li><time>'+escape(when(r.date))+'</time><div class="pay-info"><strong>'+escape(r.purpose)+'</strong>'+
+        (detail?'<small>'+escape(detail)+'</small>':'')+'</div><b class="pay-sum">'+money(r.amount)+'</b>'+
+        '<div class="pay-links">'+button(r.legacy?'oldReceipt':'view','Receipt',r.id)+
+        (owner&&!r.legacy?button('removePayment','Delete',r.id):'')+'</div></li>';
+    }).join('');
+    return (canRecord?'<button type="button" class="bc-primary pr-record-payment" data-bill="recordPayment" aria-haspopup="dialog"><span aria-hidden="true">+</span>Record Payment</button>':'')+
+      '<div class="job-payments">'+summary+
+      (bills?'<div class="pay-due">'+heading('Open invoices',open.length)+'<ul>'+bills+'</ul></div>':'')+
+      '<div class="pay-history">'+heading('Payment history',history.length)+
+      (payments?'<ul>'+payments+'</ul>':'<p class="pay-empty">No payments recorded yet.</p>')+
+      '</div></div>';
+  }
   class JobDocuments extends HTMLElement {
     connectedCallback(){
       this.scope=docs.owner();
@@ -2596,7 +2894,7 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
         const go=(target,label)=>`<button type="button" data-bill="jump" data-id="${target}">${label}</button>`;
         const empty=(message,target,label)=>`<div class="bc-empty">${message} ${go(target,label)}</div>`;
         const when=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)?new Date(value+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):value;
-        const card=(name,detail,amount,actions,row,foot='')=>`<article class="bc-doc" data-paper="${escape(row.id)}"><div><strong>${escape(name)}</strong><small>${escape(detail)}</small></div><div class="bc-amount"><strong>${amount==null?'':money(amount)}</strong></div><div class="bc-actions">${actions}${kind==='payment'?'':HubNotices.controls(row)}</div>${foot?`<footer class="paper-bottom">${foot}</footer>`:''}</article>`;
+        const card=(name,detail,amount,actions,row,foot='')=>`<article class="bc-doc" data-paper="${escape(row.id)}"><div><strong>${escape(name)}</strong><small>${escape(detail)}</small></div><div class="bc-amount"><strong>${amount==null?'':money(amount)}</strong></div><div class="bc-actions">${actions}${HubNotices.controls(row)}</div>${foot?`<footer class="paper-bottom">${foot}</footer>`:''}</article>`;
         const projectTotals=window.OpsWidgets.projectTotals(id);
         const documentCard=(r,actions,footer,amount,detail)=>{
           const inv=r.type==='invoice',estimate=inv?this.rows.find(x=>x.id===r.estimateId):r;
@@ -2611,7 +2909,7 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
             if(r.status!=='draft')data.push(['Balance due',money(docs.balance(r))]);
           }else if(amount!=null&&amount!==price)data.push(['Estimate total',money(amount)]);
           return `<article class="bc-doc bill-summary" data-paper="${escape(r.id)}">
-            <div class="bc-actions">${actions}${HubNotices.controls(r)}</div>
+            ${inv?'<div class="bc-actions">'+actions+HubNotices.controls(r)+'</div>':HubNotices.controls(r,actions)}
             <div class="bill-overview">
               <div><dl>${data.map(([key,value])=>`<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
               ${detail?`<small>${escape(detail)}</small>`:''}</div>
@@ -2622,48 +2920,42 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
         };
         const invoice=r=>{
           const due=docs.balance(r),draft=r.status==='draft';
-          const description=[draft?'Draft':r.status==='paid'?'Paid':money(due)+' outstanding',
-            r.due&&due&&!draft?(r.due<today()?'Overdue since '+when(r.due):r.due===today()?'Due today':'Due '+when(r.due)):when(r.date),
-            r.reference&&'Estimate '+r.reference].filter(Boolean).join(' · ');
           let actions=draft?button('draft','Edit draft',r.id):'';
           if(open.includes(r))actions+=button('pay','Record payment',r.id);
           if(receipts.some(x=>x.invoiceId===r.id))actions+=go('receipts','Receipts');
           if(!draft)actions+=button('view','View & print',r.id);
-          if(kind==='invoice'){
-            const status=draft?'Draft':due===0?(r.creditApplied?'Settled':'Paid'):r.due?(r.due<today()?'Overdue since ':r.due===today()?'Due today':'Due ')+(r.due===today()?'':when(r.due)):'';
-            return documentCard(r,actions,button('removeInvoice','Remove invoice',r.id),docs.total(r),status);
-          }
-          return card('Invoice '+r.number,description,due,actions,r);
+          const status=draft?'Draft':due===0?(r.creditApplied?'Settled':'Paid'):r.due?(r.due<today()?'Overdue since ':r.due===today()?'Due today':'Due ')+(r.due===today()?'':when(r.due)):'';
+          return documentCard(r,actions,button('removeInvoice','Remove invoice',r.id),docs.total(r),status);
         };
-        const receipt=r=>card('# '+r.number,[when(r.date),r.method,r.reference,r.invoice?.number?'Invoice '+r.invoice.number:''].filter(Boolean).join(' · '),r.amount,button('view','View & print',r.id),r);
+        const receipt=r=>card('# '+r.number,[when(r.date),r.method,r.reference,r.invoice?.number?'Invoice '+r.invoice.number:''].filter(Boolean).join(' · '),r.amount,
+          button('view','View & print',r.id),r,ownsJob(id)?docs.receiptTrash(r,true):'');
         let html='';const copies=[];
         if(kind==='estimate'){
           if(!items.length)html='<label class="bc-upload"><b>Import an estimate PDF</b><small>Choose a file or drop it here</small><input type="file" accept="application/pdf,.pdf"></label>';
           for(const r of items){
-            const amount=r.quoted??(r.native?HubEstimateBuilder.totals(r).total:r.parsed?.expected);
-            const remaining=amount==null?null:amount-credited(r)-billedForEstimate(this.rows,r.id);
+            const amount=estimatePrice(r);
+            const remaining=amount==null?null:invoicePlan(this.rows,r).available;
+            const paidWithoutInvoice=remaining!=null&&remaining<=0&&receipts.some(x=>!x.invoiceId&&x.invoice?.estimateId===r.id);
             const draft=this.rows.find(x=>x.type==='invoice'&&x.estimateId===r.id&&x.status==='draft');
             let actions='';
             if(draft)actions+=button('draft','Edit invoice draft',draft.id);
-            else if(r.quoted!=null&&remaining>0)actions+=button('issue',remaining<amount?'Invoice remaining balance':'Create invoice',r.id);
+            else if(remaining>0&&r.estimateDecision!=='Declined'&&r.status!=='declined')actions+=button('issue','Generate Invoice',r.id);
             else if(this.rows.some(x=>x.type==='invoice'&&x.estimateId===r.id))actions+=go('invoices','View invoices');
-            else if(r.native)actions+=button('convert','Create invoice',r.id);
-            if(r.native)actions+=button('native','Edit estimate',r.id);
-            actions+=button('view','View & print',r.id);
             const ref=r.reference||r.number||r.parsed?.reference;
-            const note=[r.duration,credited(r)?money(credited(r))+' credit':'',remaining!=null&&remaining<=0?'Fully invoiced':remaining<amount?money(remaining)+' unbilled':'',r.fileName].filter(Boolean).join(' · ');
+            const note=[r.duration,credited(r)?money(credited(r))+' credit':'',paidWithoutInvoice?'No balance to invoice':remaining!=null&&remaining<=0?'Fully invoiced':remaining<amount?money(remaining)+' unbilled':'',r.fileName].filter(Boolean).join(' · ');
             html+=documentCard(r,actions,button('detach','Remove estimate',r.id),amount,note);
           }
           const upload=items.length?'<label class="pr-add-file">Import another PDF<input type="file" accept="application/pdf,.pdf"></label>':'';
           html+='<div class="bc-actions pr-file-actions">'+upload+button('newNative','New estimate')+'</div>';
         }
-        if(kind==='invoice')html=items.map(invoice).join('')||empty('Create an invoice from a saved estimate.','estimates','Go to estimates →');
-        if(kind==='payment'){
-          const balance=open.reduce((sum,r)=>sum+docs.balance(r),0);
-          html=`<div class="bc-stats"><div><small>Invoice balance</small><strong>${money(balance)}</strong></div><div><small>Invoice payments</small><strong>${money(receipts.reduce((sum,r)=>sum+r.amount,0))}</strong></div></div>`;
-          html+=open.length?'<h3>Open invoices</h3>'+open.map(invoice).join(''):empty('No unpaid invoices.','invoices','Go to invoices →');
-          if(receipts.length)html+='<h3>Payment history</h3>'+receipts.map(receipt).join('');
+        if(kind==='invoice'){
+          const options=invoiceSources(this.rows,id);
+          if(options.length)html='<div class="job-invoice-start">'+
+            (options.length===1?button('issue','Generate Invoice',options[0].id):button('generateInvoice','Generate Invoice'))+
+            (options.length===1?'<span>'+money(options[0].available)+' left to invoice</span>':'')+'</div>';
+          html+=items.map(invoice).join('')||(!options.length?empty('Start with a project estimate.','estimates','Go to estimates →'):'');
         }
+        if(kind==='payment')html=paymentPanel(this.project,projectTotals,open,receipts,legacy,when);
         if(kind==='receipt'){
           html=receipts.map(receipt).join('');
           for(const payment of legacy){
@@ -2724,48 +3016,87 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       });
     }
     async collect(row,p,client,scope,match=false){
-      if(row.type!=='invoice'||!['issued','partial'].includes(row.status)||row.projectId!==p.id)
+      const direct=row===null;
+      if(!direct&&(!openBill(row)||row.projectId!==p.id))
         throw Error('Choose an issued invoice with an outstanding balance.');
-      const id=row.id,token=crypto.randomUUID(),due=docs.balance(row);
-      const items=row.estimateSubjects?.length?row.estimateSubjects:row.items;
+      const totals=window.OpsWidgets.projectTotals(p.id);
+      const id=row?.id,token=crypto.randomUUID(),due=direct?totals.remaining:docs.balance(row);
+      const items=row?.estimateSubjects?.length?row.estimateSubjects:row?.items||[];
       const lines=items.filter(i=>i.description && i.details!=='See attached original estimate.')
         .map(i=>({description:i.description,amount:i.amount}));
-      const name=row.client||client.name;
-      const label=['Invoice '+row.number,row.reference&&'Estimate '+row.reference,row.changeNumber].filter(Boolean).join(' · ');
-      const previous=OpsStore.data.payments?.some(x=>x.project_id===p.id)||OpsStore.data.pipeline_entries?.some(x=>x.project_id===p.id && Number(x.payments_received)>0);
-      const totals=window.OpsWidgets.projectTotals(p.id);
+      const name=row?.client||client.name||'';
+      const label=direct?'Project payment without an invoice':['Invoice '+row.number,row.reference&&'Estimate '+row.reference,row.changeNumber].filter(Boolean).join(' · ');
+      const estimates=direct?docs.paymentEstimates(this.rows,p.id):[];
+      const applyTo=estimates.length?'<label>Apply payment to<select name="estimate"><option value="">Project only</option>'+
+        estimates.map(r=>`<option value="${escape(r.id)}" ${estimates.length===1?'selected':''}>${escape(r.label)} · ${money(r.available)} unbilled</option>`).join('')+'</select></label>':'';
+      const previous=!direct&&(OpsStore.data.payments?.some(x=>x.project_id===p.id)||OpsStore.data.pipeline_entries?.some(x=>x.project_id===p.id && Number(x.payments_received)>0));
       const pending=totals.received-totals.auto.received;
       const included=pending>0?'<label>How should this affect Financials?<select name="accounting" required>'+
         '<option value="">Choose payment type</option>'+
         '<option value="match" '+(match?'selected':'')+'>Already included in received to date ('+money(pending)+')</option>'+
         '<option value="new">New payment · increase received to date</option></select></label>':'';
       if(match&&pending<=0)throw Error('This payment is already accounted for. Reopen Receipts.');
-      const popup=review('Create payment receipt',
-        '<p><strong>'+escape(name)+'</strong> · '+escape(p.name)+'</p><p>'+escape(label)+' · '+money(due)+' remaining</p>'+
+      const inPayments=this.dataset.kind==='payment';
+      const popup=review(match?'Create payment receipt':'Record Payment',
+        '<div class="bill-context"><strong>'+escape(name||p.name)+(name?' · '+escape(p.name):'')+'</strong><span>'+escape(label)+(due==null?'':' · '+money(Math.max(0,due))+' remaining')+'</span></div>'+
+        (direct&&!name?field('client','Client name','','text',true):'')+
+        applyTo+included+
+        '<div class="bill-pair">'+field('amount','Amount received',direct?'':dollars(match?Math.min(pending,due):due),'number',true)+field('date','Date received',match?'':today(),'date',true)+'</div>'+
+        '<div class="bill-pair">'+(match?methodsField().replace('<select name="method">','<select name="method" required><option value="">Choose method</option>'):methodsField())+
+        field('reference','Check # or reference')+'</div>'+
+        field('purpose','Payment for',direct?(totals.received>0&&due>0?'Progress payment':'Project payment'):row.items[0]?.description||'Invoice payment','text',true)+
         (previous?'<p>Separate project payments are excluded from this balance. Reprint existing payments from Receipts.</p>':'')+
         (lines.length?'<details><summary>Review work ('+lines.length+')</summary><ul>'+lines.map(i=>'<li>'+escape(i.description)+(Number.isSafeInteger(i.amount)?' · '+money(i.amount):'')+'</li>').join('')+'</ul></details>':'')+
-        field('purpose','Payment for',row.items[0]?.description||'Invoice payment','text',true)+
-        included+field('amount','Amount received',dollars(match?Math.min(pending,due):due),'number',true)+field('date','Date received',match?'':today(),'date',true)+
-        (match?methodsField().replace('<select name="method">','<select name="method" required><option value="">Choose method</option>'):methodsField())+
-        field('reference','Check number or reference')+
-        (pending>0?'<p>Choose “Already included” to keep the project total received unchanged.</p>':'<p>Saving creates a receipt and updates the balance.</p>'),
-        'Save payment & view receipt',async f=>{
+        '<output data-pay-preview aria-live="polite"></output>',
+        inPayments?'Save payment':'Save payment & view receipt',async f=>{
           if(!f.purpose.trim())throw Error('Enter what the payment covers.');
-          const receipt=await docs.pay(id,{...f,token,expectedRevision:row.revision},scope);
+          if(direct){
+            const payer=name||f.client?.trim();
+            if(!payer)throw Error('Enter a client name.');
+            await docs.directReceipt(scope,{projectId:p.id,project:p.name,clientId:p.client_id||'',client:payer,
+              clientDetails:client.address||p.address||'',clientEmail:client.email||'',clientPhone:client.phone||'',
+              seller:'Pensacola Home Remodeling LLC'},f,token);
+          }else await docs.pay(id,{...f,token,expectedRevision:row.revision},scope);
           if(scope===docs.owner()){
             if(this.book?.isConnected){
               this.book._docView={scope,filter:'receipt',search:''};
               await docs.reload(this.book,scope);this.book.scrollTop=0;
-            }else{
+            }else if(!inPayments){
               const root=[...document.querySelectorAll('.pp-root')].find(el=>el.dataset.projectContextId===p.id&&!el.querySelector('[data-pp-section=billing]').hidden);
               root?.querySelector('[data-action=portalBilling][data-id=receipts]')?.click();
             }
           }
         });
+      popup.classList.add('job-bill-dialog');
+      const payForm=popup.querySelector('form'),fields=payForm.elements;
+      fields.amount.min='0.01';fields.amount.inputMode='decimal';
+      fields.date.max=today();
+      const previewPayment=()=>{
+        const matched=fields.accounting?.value==='match';
+        const limit=matched?(direct?pending:Math.min(pending,due)):due;
+        fields.amount.max=limit==null?'':dollars(Math.max(0,limit));
+        let n=0;
+        try{n=docs.cents(fields.amount.value||'0');}catch{}
+        if(direct&&totals.received>0&&due>0&&['Progress payment','Remaining balance'].includes(fields.purpose.value)){
+          fields.purpose.value=!matched&&n===due?'Remaining balance':'Progress payment';
+        }
+        if(!direct&&['Final payment','Remaining balance','Progress payment'].includes(fields.purpose.value)&&
+            /^(Final payment|Remaining balance)$/.test(row.items[0]?.description)){
+          fields.purpose.value=n>0&&n<due?'Progress payment':row.items[0].description;
+        }
+        const remaining=totals.remaining;
+        payForm.querySelector('[data-pay-preview]').textContent=fields.accounting&&!fields.accounting.value?
+          'Choose whether this payment is already included in the amount received.':
+          matched?'This receipt will leave the project balance unchanged.':
+          remaining==null?'Saving creates a receipt.':'Project balance after payment: '+money(Math.max(0,remaining-n));
+      };
+      fields.amount.addEventListener('input',previewPayment);
+      fields.accounting?.addEventListener('change',previewPayment);
+      previewPayment();
       const dateInput=popup.querySelector('[name=date]');
       const warning=document.createElement('small');
       warning.setAttribute('role','status');
-      dateInput.closest('label').after(warning);
+      dateInput.closest('.bill-pair').after(warning);
       const latest=[...(this.rows||[]).filter(r=>!r.deleted&&r.type==='receipt'&&(r.projectId||r.invoice?.projectId)===p.id),
         ...OpsStore.data.payments.filter(r=>r.project_id===p.id)].map(r=>r.date).filter(Boolean).sort().at(-1);
       const warn=()=>{
@@ -2786,7 +3117,7 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
         dialog.querySelector('iframe').src=(phoneUrl&&matchMedia('(max-width:640px)').matches?phoneUrl:url)+'#view=Fit';
         const download=dialog.querySelector('a');
         download.href=url;download.download=title;
-        if(row.creditApplied&&row.file){
+        if((row.creditApplied||docs.correctedInvoice(row)||docs.needsInvoiceIndent(row))&&row.file){
           const original=document.createElement('a');
           original.href=URL.createObjectURL(row.file);original.download='Original-'+title;original.textContent='Original invoice';
           download.after(' · ',original);
@@ -2827,6 +3158,27 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       }
       let row=this.rows.find(r=>r.id===id);
       const p=this.project, scope=this.scope;
+      if(action==='removePayment'){
+        if(!p||!row||receiptJob(row)!==p.id)throw Error('Reopen this project and check the payment.');
+        return confirmPaymentRemoval(row,scope);
+      }
+      if(action==='generateInvoice'){
+        if(!p||scope!==docs.owner())throw Error('Reopen this project.');
+        const options=invoiceSources(this.rows,p.id);
+        if(!options.length)throw Error('No amount remains to invoice.');
+        if(options.length===1)return this.action('issue',options[0].id);
+        return review('Generate Invoice','<label>Choose estimate<select name="estimate" required><option value="">Choose an estimate</option>'+
+          options.map(r=>'<option value="'+escape(r.id)+'">'+escape(r.label)+' · '+money(r.available)+' available</option>').join('')+
+          '</select></label>','Continue',f=>this.action('issue',f.estimate));
+      }
+      if(action==='recordPayment'){
+        if(!p||scope!==docs.owner())throw Error('Reopen this project.');
+        const open=this.rows.filter(openBill);
+        if(!open.length)return this.collect(null,p,OpsStore.data.clients.find(c=>c.id===p.client_id)||{},scope);
+        if(open.length===1)return this.action('pay',open[0].id);
+        const options=open.map(r=>`<option value="${escape(r.id)}">#${escape(r.number)} · ${money(docs.balance(r))} due</option>`).join('');
+        return review('Record payment','<p>'+escape(p.name)+'</p><label>Apply payment to<select name="invoice" required><option value="">Choose an invoice</option>'+options+'</select></label>','Continue',f=>this.action('pay',f.invoice));
+      }
       if(action==='oldReceipt' && p){
         const payment=OpsStore.data.payments.find(r=>r.id===id && r.project_id===p.id);
         if(!payment)throw Error('Payment unavailable.');
@@ -2868,41 +3220,62 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
         const figures=window.OpsWidgets.projectTotals(p.id);
         const match=action==='matchIssue',pending=figures.received-figures.auto.received;
         if(match&&pending<=0)throw Error('Reopen Receipts to check the latest balance.');
-        const issued=billedForEstimate(this.rows,id);
-        const credit=credited(row),available=row.quoted-credit-issued, deposit=!issued&&row.down>0;
-        let parsed=row.parsed||{};
-        if(!parsed.subjects && row.file){
-          try { parsed=docs.parse(await docs.extract(row.file)); } catch { /* Use the saved estimate items. */ }
+        const plan=invoicePlan(this.rows,row,match),ref=estimateRef(row);
+        const {credit,available}=plan;
+        if(!(available>0))throw Error('No amount remains to invoice on this estimate.');
+        let parsed=row.native?HubEstimateBuilder.snapshot(row):row.parsed||{};
+        if(!parsed.subjects?.length&&!parsed.items?.length&&row.file){
+          try { parsed={...parsed,...docs.parse(await docs.extract(row.file))}; } catch { /* Use the saved estimate items. */ }
         }
-        const subjects=(parsed.subjects?.length?parsed.subjects:row.parsed?.items||row.items||parsed.items||[]).filter(i=>i.description&&i.details!=='See attached original estimate.');
+        const subjects=(parsed.subjects?.length?parsed.subjects:parsed.items||row.items||[]).filter(i=>i.description&&i.details!=='See attached original estimate.');
         const subjectList=subjects.length?'<details><summary>Estimate line items ('+subjects.length+')</summary><ul>'+subjects.map(i=>'<li>'+escape(i.description)+'</li>').join('')+'</ul></details>':'<p>No estimate headers found. Enter the work to show in Description.</p>';
-        review('Create invoice for '+p.name,subjectList+field('client','Bill to',client.name,'text',true)+field('email','Email',client.email,'email')+field('label','Description',match?'Progress payment':deposit?'Deposit':issued?'Final payment':'Project work','text',true)+field('amount','Invoice amount',dollars(match?pending:deposit?Math.min(row.down,available):Math.max(0,available)),'number',true)+field('date','Invoice date',today(),'date',true)+field('due','Due date',today(),'date'),match?'Issue invoice & continue':'Issue invoice',async f=>{
-          const amount=docs.cents(f.amount);if(!amount)throw Error('Enter an invoice amount.');
+        const popup=review('Generate Invoice',
+          '<div class="bill-context"><strong>'+escape(p.name)+'</strong><span>'+escape(ref?'Estimate #'+ref:'Project estimate')+' · '+money(available)+' available</span></div>'+
+          (match?'':invoiceChoices(plan))+
+          '<div class="bill-pair bill-amount">'+field('amount','Invoice amount',match?dollars(Math.min(pending,available)):'','number',true)+
+          field('label','Description',match?'Progress payment':'','text',true)+'</div>'+
+          (match?'':'<output data-after-invoice aria-live="polite"></output>')+
+          '<div class="bill-pair">'+field('date','Invoice date',today(),'date',true)+field('due','Due date',today(),'date')+'</div>'+
+          '<div class="bill-pair">'+field('client','Bill to',client.name||row.client||parsed.client,'text',true)+field('email','Email',client.email||row.clientEmail||parsed.clientEmail,'email')+'</div>'+
+          (subjects.length?subjectList:''),match?'Issue invoice & continue':'Issue invoice',async f=>{
+          const amount=docs.cents(f.amount);
+          if(!amount||amount>available)throw Error('Enter an amount between $0.01 and '+money(available)+'.');
+          const mode=match?'custom':f.billingMode;
+          if(!['remaining','custom','milestone'].includes(mode)||mode==='remaining'&&amount!==available||
+              mode==='milestone'&&plan.milestone&&amount!==plan.milestone.amount)throw Error('Choose Custom amount to enter a different amount.');
+          if(!f.label.trim()||!f.client.trim())throw Error('Enter the description and client name.');
+          if(amount<available&&/^(final payment|remaining balance)$/i.test(f.label.trim()))f.label='Progress payment';
           if(match&&amount>pending)throw Error('Enter the amount already included in Financials.');
           if(f.due&&f.due<f.date)throw Error('Due date cannot precede invoice date.');
-          const inv={id:crypto.randomUUID(),type:'invoice',number:await docs.nextInvoiceNumber(scope,row.reference),status:'issued',revision:1,paid:0,date:f.date,created:new Date().toISOString(),estimateId:id,reference:row.reference,projectId:p.id,clientId:p.client_id,project:p.name,client:f.client,clientEmail:f.email,clientDetails:client.address||p.address||'',seller:'Pensacola Home Remodeling LLC',sellerDetails:'',due:f.due,items:[{description:f.label,amount,details:''}],tax:0,discount:0,notes:'',warnings:[]};
-          inv.estimateSubjects=subjects.map(({description,amount,quantity,cost})=>({description,amount,quantity,cost}));
+          const inv={id:crypto.randomUUID(),type:'invoice',billingMode:mode,number:await docs.nextInvoiceNumber(scope,ref),status:'issued',revision:1,paid:0,date:f.date,created:new Date().toISOString(),estimateId:id,reference:ref,projectId:p.id,clientId:p.client_id,project:p.name,client:f.client.trim(),clientEmail:f.email,clientDetails:client.address||parsed.clientDetails||p.address||'',seller:row.seller||parsed.seller||'Pensacola Home Remodeling LLC',sellerDetails:row.sellerDetails||'',due:f.due,items:[{description:f.label.trim(),amount,details:''}],tax:0,discount:0,notes:'',warnings:[]};
+          inv.estimateSubjects=subjects.map(({description,amount,quantity,cost,section})=>({description,amount,quantity,cost,section}));
           if(credit&&inv.estimateSubjects.length)inv.estimateSubjects.push({description:'Approved credit',amount:-credit});
-          inv.estimateTotal=row.quoted-credit;
+          inv.estimateTotal=plan.total;
           inv.estimateTax=parsed.tax||0;
           inv.estimateDiscount=parsed.discount||0;
           inv.billingPayments=this.rows.filter(r=>r.type==='receipt'&&r.invoice?.estimateId===id)
             .map(r=>({date:r.date,label:r.method||'Payment',amount:r.amount}));
           inv.clientPhone=client.phone||'';
-          inv.schedule=row.schedule||parsed.schedule||[];
+          inv.schedule=plan.schedule;
           inv.file=await docs.pdf(inv);
           inv.pdfDesign=docs.invoiceDesign;
           await docs.mutate(scope,(rows,put)=>{
-            if(!rows.some(r=>r.id===id && !r.deleted && r.projectId===p.id))throw Error('The estimate has been removed from this project.');
-            const billed=billedForEstimate(rows,id);
-            if(credit!==credited(row)||amount>row.quoted-credit-billed)throw Error('Invoice exceeds the unbilled estimate balance.');
-            if(docs.invoiceNumber(rows,row.reference)!==inv.number)throw Error('Another invoice was issued. Click Issue invoice again.');
+            const current=rows.find(r=>r.id===id&&!r.deleted&&r.projectId===p.id);
+            if(!current||current.revision!==row.revision||current.estimateDecision==='Declined'||current.status==='declined'||
+                rows.some(r=>r.type==='invoice'&&!r.deleted&&r.estimateId===id&&r.status==='draft'))
+              throw Error('The estimate changed. Reopen the project.');
+            const check=invoicePlan(rows,current,match);
+            if(credit!==check.credit||check.available!==available||check.billed!==plan.billed||plan.total!==check.total)
+              throw Error('The amount available changed. Reopen Generate Invoice to review it.');
+            if(docs.invoiceNumber(rows,ref)!==inv.number)throw Error('Another invoice was issued. Click Issue invoice again.');
             put(inv);
           });
           const root=[...document.querySelectorAll('.pp-root')].find(el=>el.dataset.projectContextId===p.id&&!el.querySelector('[data-pp-section=billing]').hidden);
           root?.querySelector('[data-action=portalBilling][data-id=invoices]')?.click();
           if(match&&scope===docs.owner())await this.collect(inv,p,client,scope,true);
         });
+        popup.classList.add('job-bill-dialog');
+        if(!match)configureInvoice(popup,plan);
       }
       if(action==='pay'||action==='matchPay')return this.collect(row,p,client,scope,action==='matchPay');
 
@@ -2921,6 +3294,9 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
   docs.showRecord=async (el,action,id,scope)=>{
     const row=await docs.get(id,scope);
     if(!el.isConnected||scope!==docs.owner())return;
+    if(action==='removePayment')return confirmPaymentRemoval(row,scope,async()=>{
+      if(el.isConnected&&el._docScope===scope)await docs.reload(el,scope);
+    });
     const data=row.invoice||row.parsed||row;
     const p=OpsStore.data.projects.find(p=>p.id===row.projectId)||{id:row.projectId,name:data.project||data.client||'Invoice'};
     const c=OpsStore.data.clients.find(c=>c.id===p.client_id)||{};
