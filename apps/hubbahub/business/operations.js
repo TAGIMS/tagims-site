@@ -1683,10 +1683,18 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     };
     const details=mount.querySelector('.job-finances');
     if(details){
-      const key='tagims:finance-panel:'+HubDocuments.owner()+':'+p.id;
+      const key='tagims:project-financials:v2:'+HubDocuments.owner()+':'+p.id;
       if(details.open)portalFocus='estimates';
-      else try{details.open=sessionStorage.getItem(key)==='open';}catch{}
-      const remember=()=>{try{if(details.isConnected)sessionStorage.setItem(key,details.open?'open':'closed');}catch{}};
+      else{
+        let closed=false;
+        try{closed=sessionStorage.getItem(key)==='closed';}catch{}
+        details.open=!closed;
+      }
+      const remember=()=>{
+        if(!details.isConnected)return;
+        if(!details.open)for(const panel of details.querySelectorAll('details[open]'))panel.open=false;
+        try{sessionStorage.setItem(key,details.open?'open':'closed');}catch{}
+      };
       details.ontoggle=remember;remember();
     }
 

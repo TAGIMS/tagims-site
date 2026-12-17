@@ -42,7 +42,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
   }
   function settings(afterSave){
     const key=scope();
-    const el=dialog('Crew & day rates',`<p>These names appear on new visits. Optional rates stay in this browser and only apply to new labor entries. Owner pay is excluded.</p>`+
+    const el=dialog('Crew & day rates',`<p>These names appear on new visits. These rates stay in this browser. They apply to new labor entries and to forecasts when Dashboard payroll is unconfigured. Owner pay is excluded.</p>`+
       crew().map((m,i)=>`<div class="od-pair">${input('name'+i,'Employee '+(i+1),m.name,'text',true)}${input('rate'+i,'Day rate ($)',m.rate==null?'':(m.rate/100).toFixed(2),'text')}</div>`).join(''),
       f=>{
         checkScope(key);
@@ -50,6 +50,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         if(afterSave&&rows.some(r=>r.rate==null))throw Error('Enter both day rates to log labor.');
         if(new Set(['owner',...rows.map(r=>r.name.toLowerCase())]).size!==3||rows.some(r=>/[,\n]/.test(r.name)||r.name.length>50))throw Error('Use two distinct names, without commas, other than Owner.');
         localStorage.setItem(crewKey(),JSON.stringify(rows));
+        syncFinancials();
         if(typeof afterSave==='function')setTimeout(()=>{if(scope()===key)afterSave();},0);
       },'Save crew');
     if(afterSave)el.querySelector('p').textContent='Add your two employees and day rates before logging labor. Rates stay in this browser. Owner pay is excluded.';
@@ -604,7 +605,89 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const rates=FD.data.employees.filter(e=>e.payrollOn??e.on);
     return rates.length?rates.reduce((n,e)=>n+Math.max(0,Math.round(Number(e.rate||0)*100)),0):0;
   }
-  function projectForecast(id,t=ledger.totals(id),plan=t.plan,days=t.days){
+  // The expense sheet can already include wages from the timesheet. Match named
+  // labor by person and work date, then apply unassigned labor on that day once.
+  const personKey=name=>String(name||'').trim().replace(/\s+/g,' ').toLowerCase();
+  const sumAmounts=rows=>rows.reduce((total,r)=>total+(r.amount??0),0);
+  function laborSources(id,expenses){
+    const shifts=window.HubTime?.projectWages(id)||{state:'error',rows:[]};
+    const labor=expenses.filter(r=>r.category==='Labor');
+    const wages=shifts.rows,byDay=new Map(),extra=[];
+    function day(date){
+      if(!byDay.has(date))byDay.set(date,{logged:new Map(),shared:0,earned:new Map()});
+      return byDay.get(date);
+    }
+    for(const r of labor){
+      const d=day(r.date),key=personKey(r.employee);
+      if(key)d.logged.set(key,(d.logged.get(key)||0)+r.amount);
+      else d.shared+=r.amount;
+    }
+    for(const r of wages){
+      if(r.amount==null)continue;
+      const d=day(r.date),key=personKey(r.name);
+      d.earned.set(key,(d.earned.get(key)||0)+r.amount);
+    }
+    for(const [date,d] of byDay){
+      for(const [employee,wage] of d.earned){
+        const uncovered=Math.max(0,wage-(d.logged.get(employee)||0));
+        const overlap=Math.min(uncovered,d.shared);
+        d.shared-=overlap;
+        if(uncovered>overlap)extra.push({date,employee,amount:uncovered-overlap});
+      }
+    }
+    const logged=sumAmounts(labor),earned=sumAmounts(wages),increment=sumAmounts(extra);
+    const dashboard=typeof FD==='undefined'?[]:FD.data.employees;
+    const daily=dashboard.filter(e=>e.payrollOn??e.on).map(e=>({
+      name:e.name,rate:Math.max(0,Math.round(Number(e.rate||0)*100))
+    }));
+    // Only use local crew defaults when Dashboard payroll hasn't been set up.
+    // Explicitly excluded Dashboard employees must stay excluded.
+    const fallback=!daily.length&&!dashboard.some(e=>Number(e.rate)>0);
+    const team=fallback?crew().filter(r=>r.name):daily;
+    const rate=team.length&&team.every(m=>Number.isSafeInteger(m.rate)&&m.rate>0)?
+      team.reduce((n,m)=>n+m.rate,0):null;
+    return {state:shifts.state,wages,labor,logged,earned,extra,increment,overlap:earned-increment,
+      actual:logged+increment,unpriced:wages.filter(r=>r.amount==null),fallback,team,rate};
+  }
+  function projectCosts(id,t,open){
+    const job=window.HubJobTotals?.(id)||{};
+    const rows=(job.costs||[]).filter(r=>!r.deleted&&Number.isSafeInteger(r.amount));
+    const labor=laborSources(id,rows);
+    const f=open?projectForecast(id,t,t.plan,t.days,labor):null;
+    const receipts=rows.filter(r=>r.category==='Materials');
+    const bought=job.materialBought||0,materialsPaid=sumAmounts(receipts);
+    const listExtra=t.plan.materials==null?Math.max(0,bought-materialsPaid):0;
+    const otherRows=rows.filter(r=>r.category!=='Labor'&&r.category!=='Materials');
+    const otherPaid=sumAmounts(otherRows);
+    const otherLeft=(f?.misc??0)+(f?.left.disposal??0);
+    const materials=materialsPaid+listExtra+(f?.left.materials??0);
+    const payroll=labor.actual+(f?.payroll??0);
+    const other=otherPaid+otherLeft;
+    const logged=sumAmounts(rows);
+    // An override is a replacement for actual spending, never another cost.
+    // Keep the difference visible so the three categories still reconcile.
+    const adjustment=t.manual.logged==null?0:t.manual.logged-logged-listExtra-labor.increment;
+    const cost=materials+payroll+other+adjustment;
+    const ready=window.HubOutstanding?.()!=null;
+    const issues=[];
+    if(!ready)issues.push('Loading project records');
+    else{
+      if(t.total==null)issues.push('Set the project total');
+      if(labor.state==='loading')issues.push('Loading timesheet');
+      else if(labor.state==='error')issues.push('Timesheet unavailable');
+      else if(labor.unpriced.length)issues.push(labor.unpriced.some(r=>r.open)?'Unfinished shifts':'Missing timesheet rates');
+      if(open&&f.payroll==null)issues.push(t.days==null?'Set remaining workdays':'Set payroll rates');
+      if(open&&f.left.materials==null&&!materials)issues.push('Set materials');
+    }
+    const profit=issues.length?null:t.total-cost;
+    const pct=profit!=null&&t.total>0?(profit/t.total).toLocaleString('en-US',
+      {style:'percent',minimumFractionDigits:1,maximumFractionDigits:1}):'—';
+    const after=f&&ready&&t.remaining!=null&&f.total!=null&&f.payroll!=null?t.remaining-f.total:null;
+    return {job,rows,labor,f,receipts,bought,materialsPaid,listExtra,otherRows,otherPaid,otherLeft,
+      materials,payroll,other,logged,adjustment,cost,issues,profit,pct,after,ready};
+  }
+
+  function projectForecast(id,t=ledger.totals(id),plan=t.plan,days=t.days,labor=null){
     const ready=window.HubOutstanding?.()!=null,job=window.HubJobTotals?.(id)||{};
     const spent={materials:0,fuel:0,supplies:0,overhead:0,disposal:0,labor:0};
     const groups={Materials:'materials',Fuel:'fuel',Supplies:'supplies',Disposal:'disposal',Labor:'labor'};
@@ -625,16 +708,20 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       const used=key==='materials'&&plan.materials==null?Math.max(spent.materials,job.materialBought||0):spent[key];
       left[key]=!ready||budget[key]==null?null:Math.max(0,budget[key]-used);
     }
-    const rate=payrollRate();
+    const rate=labor?labor.rate:payrollRate();
+    if(labor){
+      spent.labor+=labor.increment;
+      laborToday.push(...labor.extra.filter(r=>r.date===today));
+    }
     // Older labor is already behind the countdown. Only today's work may
     // overlap a remaining workday. Never credit more than one day's wages.
     const credits=[];
     if(days>0&&rate&&workdays(today,today)&&(!t.doneId||finishDate(id)?.first===today)){
-      const people=FD.data.employees;
-      const available=people.map(e=>(e.payrollOn??e.on)?Math.max(0,Math.round(Number(e.rate||0)*100)):0);
+      const people=labor?labor.team:FD.data.employees;
+      const available=people.map(e=>labor?e.rate:(e.payrollOn??e.on)?Math.max(0,Math.round(Number(e.rate||0)*100)):0);
       let shared=0;
       for(const row of laborToday){
-        const i=people.findIndex(e=>row.employee&&row.employee===e.name);
+        const i=people.findIndex(e=>row.employee&&personKey(row.employee)===personKey(e.name));
         if(i<0){shared+=row.amount;continue;}
         const paid=Math.min(row.amount,available[i]);
         credits[i]=(credits[i]||0)+paid;
@@ -681,8 +768,9 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     if(typeof FD!=='undefined'&&document.querySelector('[data-fd-dashboard]'))FD.refresh();
   }
   function editForecast(id,b){
-    const key=scope(),p=getProject(id),t=ledger.totals(id),f=projectForecast(id,t);
+    const key=scope(),p=getProject(id),t=ledger.totals(id);
     if(!isOwner(p)||!isOpen(p))throw Error('Choose an open project.');
+    const {f,labor}=projectCosts(id,t,true);
     const moneyText=n=>n==null?'':(n/100).toFixed(2);
     const field=(name,label,value,placeholder='',integer=false)=>`<label>${label}
       <input type="number" min="0" step="${integer?1:'0.01'}" inputmode="${integer?'numeric':'decimal'}"
@@ -715,12 +803,12 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         <small data-pf-caption></small>
         <label class="pf-check"><input type="checkbox" name="include" ${(t.plan.include??!manual)?'checked':''}>
           Include remaining job costs in Dashboard Expenses</label>
-        <small>Payroll uses Dashboard rates separately. Leave unchecked for costs already budgeted there.</small>
+        <small>Payroll uses enabled Dashboard rates or saved crew rates if none are configured.</small>
         <details><summary>How the estimate works</summary>
           <p>Blank workdays follow the calendar or existing project estimate. Enter 0 for a finished category. Blank budgets are unknown.</p>
           <p>Materials use all lists unless you enter a full budget. Lists use the larger of marked purchases or logged materials. A manual budget uses logged materials only.</p>
           <p>Disposal reduces trips &times; fee. Overhead includes equipment, subcontractors, permits and other costs. Refunds stay in actual expenses.</p>
-          <p>Workdays &times; checked daily rates, less labor already logged today up to one day. Earlier wages are past expenses. Individual Dashboard scheduled-day overrides still apply there.</p>
+          <p>Remaining workdays &times; daily rates, less wages already counted today. Labor includes completed timesheet entries after matching expenses by employee and date.</p>
         </details>
       </div>`,values=>{
       checkScope(key);
@@ -740,7 +828,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     }
     function preview(){
       const {plan,days}=read(Object.fromEntries(new FormData(form)));
-      const result=projectForecast(id,{...t,manual:{}},plan,days??t.auto.days);
+      const result=projectForecast(id,{...t,manual:{}},plan,days??t.auto.days,labor);
       for(const out of form.querySelectorAll('[data-left]')){
         const name=out.dataset.left;
         out.textContent=centsLabel(name==='total'?result.total:result.left[name]);
@@ -1320,8 +1408,8 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const {price,spent,left,margin}=profit(p,rows);
     const line=(label,amount,loss=false)=>`<span><small>${label}</small><strong ${loss?'data-loss':''}>${esc(amount)}</strong></span>`;
     return line('Project total',centsLabel(price))+line('Expenses',D.display(spent))+
-      line(isOpen(p)?'Total less logged':'Profit',centsLabel(left),left<0)+
-      line('Margin',margin==null?'—':margin.toFixed(1)+'%',left<0);
+      line('Total less logged',centsLabel(left),left<0)+
+      line('Margin on logged costs',margin==null?'—':margin.toFixed(1)+'%',left<0);
   }
   function receiptControl(row){
     if(!row)return '';
@@ -1610,7 +1698,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const p=getProject(id);if(!isOwner(p))return;
     const values=[['Project','Date','Category','Employee','Paid days','Cost ($)','Description'],...current.map(r=>[p.name,r.date,r.category,r.employee||'',r.units||'',r.amount/100,r.note])];
     const totals=profit(p,current);
-    values.push([],['Project total',Number.isFinite(totals.price)?totals.price/100:''],['Expenses',totals.spent/100],['Profit',totals.left==null?'':totals.left/100],['Margin',totals.margin==null?'':totals.margin.toFixed(2)+'%']);
+    values.push([],['Project total',Number.isFinite(totals.price)?totals.price/100:''],['Expenses',totals.spent/100],['Total less logged',totals.left==null?'':totals.left/100],['Margin on logged costs',totals.margin==null?'':totals.margin.toFixed(2)+'%']);
     const quote=value=>'"'+String(value).replace(/^\s*[=+\-@\t\r]/,match=>"'"+match).replaceAll('"','""')+'"';
     const file=new Blob(['\ufeff'+values.map(r=>r.map(v=>typeof v==='number'?v:quote(v)).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
     HubDocuments.download(file,'Job-costs-'+p.name.replace(/[^\w-]/g,'-')+'.csv');
@@ -1703,43 +1791,134 @@ function contactToggle(c,dates=contactDates(),prominent=false){
   });
   let financeFrame;
   document.addEventListener('hub-financial-saved',()=>{
-    cancelAnimationFrame(financeFrame);financeFrame=requestAnimationFrame(()=>{updateOverviews();syncForecasts();});
+    cancelAnimationFrame(financeFrame);
+    financeFrame=requestAnimationFrame(()=>{
+      const editing=document.activeElement?.closest('[data-fd-embed]')?.closest('.ops-activity');
+      if(editing){
+        // Avoid replacing the Dashboard editor on each keystroke.
+        const f=snapshot(),stat=editing.querySelector('[data-action=runwaySettings]');
+        if(stat){
+          const {value,hint}=runwayLabels(f);
+          stat.querySelector('strong').textContent=value;
+          stat.querySelector('small').textContent=hint;
+        }
+      }else updateOverviews();
+      syncForecasts();
+    });
   });
   // Financial Dashboard uses dollars. Convert its outputs to the same integer
   // cents used by invoices. Checks and invoice balances can describe the same job.
   const toCents=v=>Math.round(Number(v)*100);
+  // The Dashboard owns the include flag. Keep a transient reference to the
+  // row so a reordered or reloaded worksheet cannot toggle the wrong check.
+  const overviewRefs=new WeakMap();
+  let overviewSerial=0;
+  function overviewCheckBox(r){
+    const row=FD.data.pipeline[r.index];
+    let ref=overviewRefs.get(row);
+    if(!ref||ref.owner!==scope()){
+      ref={owner:scope(),token:String(++overviewSerial)};
+      overviewRefs.set(row,ref);
+    }
+    const label=[r.label,centsLabel(r.cents),r.milestone,r.date].filter(Boolean).join(', ');
+    return `<input type="checkbox" data-overview-check="${r.index}" data-check-ref="${ref.token}"
+      aria-label="Include ${esc(label)} in calculations" ${r.included?'checked':''}>`;
+  }
+  document.addEventListener('change',e=>{
+    const box=e.target.closest('[data-overview-check]');
+    if(!box)return;
+    const root=box.closest('.ops-root'),index=Number(box.dataset.overviewCheck);
+    const row=FD.data.pipeline[index],ref=overviewRefs.get(row);
+    if(!root||!ref||ref.token!==box.dataset.checkRef||ref.owner!==scope()||S.mode==='signed-out'||
+       document.querySelector('.fd-root[inert]')||!FD.scheduledCheck(row)){
+      box.checked=!box.checked;
+      status('Checks are updating. Try again in a moment.',true);
+      updateOverviews();
+      return;
+    }
+    if(!!row.include===box.checked)return;
+    row.include=box.checked;
+    const focused=document.activeElement===box;
+    FD.save();
+    FD.refresh();
+    // The existing hub-financial-saved listener repaints Operations next frame.
+    if(focused)requestAnimationFrame(()=>{
+      if(document.activeElement===document.body&&root.isConnected)
+        root.querySelector('[data-check-ref="'+ref.token+'"]')?.focus({preventScroll:true});
+    });
+  });
+
+  function overviewWork(data){
+    const projects=ledger.ordered().filter(isOwner),byId=new Map(projects.map(p=>[p.id,p]));
+    const approved=new Set(S.data.pipeline_entries.filter(e=>e.status!=='complete').map(e=>e.project_id));
+    const linked=new Map(),standalone=[];
+    // Workdays belong to the project, independently of which checks are included.
+    // A project forecast supersedes the older days field on a linked check.
+    for(const r of data?.pipeline||[]){
+      const days=Number(r.days);
+      if(!Number.isFinite(days)||days<=0)continue;
+      const p=byId.get(r.project_id);
+      if(p){
+        if(!linked.has(p.id))linked.set(p.id,days);
+      }else{
+        standalone.push({id:null,name:r.project||r.client||'Dashboard entry',days});
+      }
+    }
+    const jobs=[];
+    for(const p of projects){
+      if(!isOpen(p))continue;
+      const t=ledger.totals(p.id);
+      if(!['active','approved','scheduled'].includes(p.status)&&!t.doneId&&!t.override&&
+         !approved.has(p.id)&&!linked.has(p.id)&&
+         !window.HubJobTotals?.(p.id)?.estimates?.some(r=>r.decision==='Approved'))continue;
+      const days=Number.isFinite(t.days)?Math.max(0,t.days):linked.get(p.id)??null;
+      jobs.push({id:p.id,name:p.name,days,t,cost:projectForecast(p.id,t,t.plan,days)});
+    }
+    return jobs.concat(standalone);
+  }
+
   function snapshot(){
     let fd=null,data=null;
     try{fd=FD.calc();data=FD.data;}catch{}
     const cash=fd?toCents(fd.available):null;
-    const checks=(data?.pipeline||[]).filter(r=>r.amount!=null&&String(r.amount).trim()!=='');
+    const scheduled=[];
+    data?.pipeline.forEach((r,index)=>{
+      if(!FD.scheduledCheck(r))return;
+      const job=r.project_id&&getProject(r.project_id);
+      scheduled.push({index,label:job?.name||r.project||r.client||'Expected check',
+        cents:toCents(r.amount),included:!!r.include,milestone:r.milestone||'',
+        date:/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')&&Number.isFinite(Date.parse(r.date))?r.date:''});
+    });
+    scheduled.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
+    const scheduledTotal=fd?scheduled.reduce((n,r)=>n+r.cents,0):null;
+    const incoming=fd?toCents(fd.incoming):null;
+    const funds=fd?cash+incoming:null;
     const bills=fd?toCents(fd.bt[0])+toCents(fd.pt[0]):0;
     const payroll=fd?toCents(fd.daily):0;
     const held=fd?[0,1].reduce((n,i)=>n+(data.outSelect[i]?Math.max(0,toCents(fd.outs[i])):0),0):0;
     let custom=0;
     try{custom=Number(localStorage.getItem(spendingKey()))||0;}catch{}
-    const jobs=workProjects().filter(isOwner).map(p=>{
-      const t=ledger.totals(p.id);
-      return {t,cost:projectForecast(p.id,t)};
-    });
-    const known=jobs.length&&jobs.every(j=>Number.isFinite(j.t.days));
-    const planned=known?jobs.reduce((n,j)=>n+j.t.days,0):null;
-    const partial=jobs.some(j=>j.cost.partial);
-    const nonpay=jobs.reduce((n,j)=>n+j.cost.nonpay,0);
-    const wages=known?jobs.reduce((n,j)=>n+(j.cost.payroll??j.t.days*payroll),0):null;
+    const workRows=overviewWork(data);
+    const missingDays=workRows.filter(r=>r.days==null).length;
+    const workdays=missingDays&&missingDays===workRows.length?null:workRows.reduce((n,r)=>n+(r.days??0),0);
+    const known=workRows.length>0&&!missingDays;
+    const planned=known?workdays:null;
+    const partial=workRows.some(j=>j.cost?.partial);
+    const nonpay=workRows.reduce((n,j)=>n+(j.cost?.nonpay??0),0);
+    const wages=known?workRows.reduce((n,j)=>n+(j.cost?.payroll??Math.round(j.days*payroll)),0):null;
     const daily=custom>0?custom/30:bills/30+payroll*5/7;
-    // Hold known, unpaid job costs once. Payroll is spent on weekdays and
-    // stops at the scheduled amount. The monthly override stays all-inclusive.
-    const adjusted=jobs.some(j=>Number.isFinite(j.t.manual.labor));
-    const fixedWages=adjusted?jobs.reduce((n,j)=>n+(j.t.manual.labor??0),0):0;
+    // Checks supplement balances once. Hold outstanding job costs once and
+    // spend payroll only on weekdays, up to the scheduled amount.
+    const adjusted=workRows.some(j=>Number.isFinite(j.t?.manual.labor));
+    const fixedWages=adjusted?workRows.reduce((n,j)=>n+(j.t?.manual.labor??0),0):0;
     const heldJobs=nonpay+(!known||!planned?fixedWages:0);
-    const usable=Math.max(0,cash-held-(custom?0:heldJobs));
+    const usable=Math.max(0,funds-held-(custom?0:heldJobs));
     let days=null,covered=false;
-    if(Number.isFinite(cash)){
+    if(Number.isFinite(funds)){
       if(custom>0)days=Math.floor(usable/daily+1e-9);
-      else if(cash<held+heldJobs)days=0;
+      else if(funds<held+heldJobs)days=0;
       else if(bills>0||payroll>0||wages>0){
-        const first=new Date().getDay();
+        const first=new Date(businessDate()+'T12:00:00').getDay();
         const spend=n=>{
           let work=Math.floor(n/7)*5;
           for(let i=0;i<n%7;i++)if(((first+i)%7)%6!==0)work++;
@@ -1759,19 +1938,21 @@ function contactToggle(c,dates=contactDates(),prominent=false){
         }
       }
     }
-    return {cash,fd,data,checks,bills,payroll,held,custom,daily,days,planned,nonpay,wages,partial,covered};
+    return {cash,fd,data,scheduled,scheduledTotal,incoming,funds,bills,payroll,held,custom,daily,days,
+      planned,workRows,workdays,missingDays,nonpay,wages,partial,covered};
   }
   function runwaySettings(){
     const f=snapshot(),key=scope();
     const row=(label,v)=>`<div><span>${label}</span><strong>${centsLabel(v)}</strong></div>`;
-    const basis=f.custom?'Using the all-in monthly override.':f.planned==null?'Missing workdays. Payroll continues every weekday.':'Payroll stops after '+f.planned+' scheduled workdays.';
+    const basis=f.custom?'Using the monthly spending override.':f.planned==null?'Payroll continues every weekday until all workdays are set.':'Payroll stops after '+f.planned+' scheduled workdays.';
     dialog('Cash runway',`<div class="ov-runway">
-      ${row('Available cash',f.cash)}${row('Reserved cash and tax',f.held)}
-      ${row('Monthly bills',f.bills)}${row('Daily payroll',f.payroll)}
-      ${f.custom?row('Daily override',Math.round(f.daily)):
+      ${row('Available cash',f.cash)}${row('Included checks',f.incoming)}${row('Projected funds',f.funds)}
+      ${row('Reserved cash and tax',f.held)}
+      ${f.custom?row('Daily spending',Math.round(f.daily)):
+        row('Monthly bills',f.bills)+row('Daily payroll',f.payroll)+
         row('Remaining job costs excl. payroll',f.nonpay)+(f.wages==null?'':row('Scheduled payroll',f.wages))}
       </div><p>${f.covered?'Scheduled costs covered. No monthly bills set.':f.days==null?'Set monthly spending to calculate runway.':f.days+' calendar days after reserves.'}
-      ${basis} ${!f.custom&&f.partial?'Only known project costs are included.':''} Incoming payments are excluded.</p>
+      ${basis} ${!f.custom&&f.partial?'Only known project costs are included.':''} Assumes all included checks arrive.</p>
       ${input('spending','Monthly spending override ($)',f.custom?(f.custom/100).toFixed(2):'')}
       <small>Include payroll or leave blank for dashboard rates. Uses 30 days per month.</small>`,f=>{
       checkScope(key);
@@ -1783,6 +1964,7 @@ function contactToggle(c,dates=contactDates(),prominent=false){
       updateOverviews();
     });
   }
+
   // Keep the Hub's saved items and editing behavior. Operations shows only open work.
   // Give Operations its own persistent list when there isn't an existing one.
   // Reorder the same open items used by the main Hub widget. Keep completed
@@ -2039,12 +2221,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     data.seeded.push(id);
   }
   function scheduledChecks(finance){
-    return finance.checks.filter(r=>r.include&&Number.isFinite(Number(r.amount))&&Number(r.amount)!==0)
-      .map(r=>{
-        const job=r.project_id&&getProject(r.project_id);
-        return {label:job?.name||r.project||r.client||'Expected check',milestone:r.milestone||'',
-          date:/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')&&Number.isFinite(Date.parse(r.date))?r.date:'',cents:toCents(r.amount)};
-      }).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
+    return finance.scheduled.filter(r=>r.included);
   }
   function revenueView(el,today,cashReady){
     const period=el._revPeriod||0;
@@ -2198,50 +2375,49 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     }
     return months;
   }
-  function activityChecks(f,today){
-    const checks=scheduledChecks(f);
-    const total=f.fd?toCents(f.fd.incoming):null;
-    const rows=checks.map(r=>{
-      const when=r.date===today?'Today':r.date&&r.date<today?'Past due':'';
-      const date=r.date?format(r.date,{month:'short'}):'No date';
-      const caption=[when,r.milestone,r.date&&r.date.slice(0,4)!==today.slice(0,4)?r.date.slice(0,4):''].filter(Boolean).join(' · ');
-      return `<button type="button" class="activity-check" data-action="openChecks" title="Open Checks in Financial Dashboard" data-when="${when}">
-        <span class="check-date">${date}${r.date?'<b>'+Number(r.date.slice(-2))+'</b>':''}</span>
-        <span class="check-job">${esc(r.label)}${caption?'<small>'+esc(caption)+'</small>':''}</span>
-        <strong>${centsLabel(r.cents)}</strong></button>`;
-    }).join('');
+  function activityChecks(f){
+    const rows=f.scheduled.map(r=>`<label class="activity-check">
+        ${overviewCheckBox(r)}
+        <span class="check-job">${esc(r.label)}</span><strong>${centsLabel(r.cents)}</strong>
+      </label>`).join('');
+    const empty=f.fd?'No scheduled checks':'Dashboard unavailable';
     return `<section class="activity-checks" aria-label="Scheduled checks">
       <header><h4>Scheduled checks</h4><button type="button" data-action="openChecks" title="Manage checks in Financial Dashboard">Manage</button></header>
-      <div class="check-total"><strong>${centsLabel(total)}</strong><span>${f.fd?checks.length+' included':'Dashboard unavailable'}</span></div>
-      <div class="check-list">${rows||'<button type="button" class="check-empty" data-action="openChecks"><strong>No scheduled checks</strong><span>Open Checks in Financial Dashboard</span></button>'}</div>
+      <div class="check-list">${rows||'<button type="button" class="check-empty" data-action="openChecks">'+empty+'</button>'}</div>
+      <footer aria-live="polite">
+        <div class="check-included"><span>Included in runway</span><strong>${centsLabel(f.incoming)}</strong></div>
+        <div class="check-total"><span>All scheduled checks</span><strong>${centsLabel(f.scheduledTotal)}</strong></div>
+      </footer>
     </section>`;
   }
+  function runwayLabels(f){
+    const runway=f.covered?'Covered':f.days==null?'—':f.days+(f.days===1?' day':' days');
+    const hint=f.covered?'No monthly bills':f.days==null?'Set monthly spending':f.custom?'Monthly spending override':'Cash + selected checks';
+    return {value:runway,hint};
+  }
   function overviewMetrics(q,today,f,visitsToday){
-    const projects=workProjects();
-    const entered=projects.map(p=>ledger.totals(p.id).days).filter(Number.isFinite);
-    const missing=projects.length-entered.length;
-    const useDashboard=!entered.length&&f.fd?.days>0;
-    const days=useDashboard?f.fd.days:missing&&!entered.length?null:entered.reduce((a,b)=>a+Math.max(0,b),0);
-    const workload=useDashboard?'From dashboard':missing?missing+(missing===1?' job missing days':' jobs missing days'):projects.length+' active job'+(projects.length===1?'':'s');
+    const count=f.workRows.length;
+    const workload=f.missingDays?f.missingDays+(f.missingDays===1?' job missing days':' jobs missing days'):count+(count===1?' project':' projects');
     const active=S.data.clients.filter(clientIsActive);
     const openAmount=window.HubOutstanding?.()!=null?q.bills.reduce((sum,r)=>sum+r.balance,0):null;
     const overdue=q.bills.filter(r=>r.due&&r.due<today).length;
     const kpi=(label,value,hint,action)=>`<button class="activity-stat" type="button" ${action}>
       <span>${label}</span><strong>${esc(value)}</strong><small>${esc(hint)}</small></button>`;
+    const {value:runway,hint}=runwayLabels(f);
     return `<div class="activity-metrics">
-      <div class="activity-finances" role="group" aria-label="Finances">
-        ${kpi('Available cash',centsLabel(f.cash),'Account balances','data-list="cash"')}
-        ${kpi('Open invoices',centsLabel(openAmount),overdue?overdue+' overdue':'Unpaid balance','data-list="bills"')}
-        ${kpi('Runway',f.covered?'Covered':f.days==null?'—':f.days+' days',f.custom?'Monthly override':f.covered?'No bills set':f.days==null?'Set monthly spend':f.planned==null?'Ongoing payroll':f.planned+' workdays planned','data-action="runwaySettings"')}
+      <div class="activity-finances" role="group" aria-label="Runway and approved work" aria-live="polite">
+        ${kpi('Cash runway',runway,hint,'data-action="runwaySettings"')}
+        ${kpi('Approved & scheduled',f.workdays==null?'—':f.workdays+(f.workdays===1?' day':' days'),workload,'data-list="work"')}
       </div>
-      <div class="activity-operations" role="group" aria-label="Clients and schedule">
+      <div class="activity-operations" role="group" aria-label="Billing, clients and schedule">
+        ${kpi('Open invoices',centsLabel(openAmount),overdue?overdue+' overdue':'Unpaid balance','data-list="bills"')}
         ${kpi('Clients',active.length,'Active','data-action="activeDirectory"')}
         ${kpi('Leads',q.leads.length,q.waiting.length?q.waiting.length+' to contact':'All contacted','data-list="leads"')}
         ${kpi('Today',visitsToday,visitsToday===1?'Appointment':'Appointments','data-calendar-today')}
-        ${kpi('Workdays',days??'—',workload,'data-list="work"')}
       </div>
     </div>`;
   }
+
   // Only the chosen town's public coordinates leave this widget. No
   // contact information or project addresses are part of a forecast request.
   const towns={
@@ -3333,9 +3509,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     const shown=calendarSelection();
     const dayVisits=scheduled.filter(v=>covers(v,day)&&shown.has(calFor(v))).sort((a,b)=>(a.start||'').localeCompare(b.start||''));
     const q=ownerQueue(today),f=snapshot(),dates=contactDates();
-    const jobs=ledger.ordered().filter(isOpen);
-    const active=workProjects();
-    const overdue=q.bills.filter(r=>r.due&&r.due<=today);
+    const detailsOpen=!!el.querySelector('[data-fd-embed] .fd-overview-detail-section[open]');
     const cashReady=window.HubOutstanding?.()!=null;
     const dateText=d=>d<today?'Overdue · '+format(d):dueLabel(d);
     const todaysAppointments=scheduled.filter(v=>covers(v,today)&&v.status!=='done'&&v.status!=='canceled')
@@ -3349,7 +3523,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       try{el._calendarMode=localStorage.getItem(calendarKey()+':mode');}catch{}
       if(!['month','week','day'].includes(el._calendarMode))el._calendarMode='month';
     }
-    const section=el._workList||'focus';
+    const section=el._workList||'bills';
     const pair=(a,b)=>`<div class="ov-pair"><span>${a}</span><strong>${esc(b)}</strong></div>`;
     const quiet=(title,text='')=>`<div class="desk-empty">${OpsIcon('opsField')}<strong>${esc(title)}</strong>${text?`<small>${esc(text)}</small>`:''}</div>`;
     const row=(icon,main,meta,action,flag='')=>`<article class="desk-line" data-tone="${flag}">
@@ -3369,32 +3543,18 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       return row('opsClients',button(esc(c.name),'openWalkLead',c.id),(compact?'Follow up · ':'')+(call||email||'Add contact details'),
         contactToggle(c,dates)+(compact?'':button('Start project','clientProject',c.id)),'lead');
     };
-    const groups=[['focus','Up next',null],['due','Tasks',q.due.length],['leads','Leads',q.leads.length],['bills','Invoices',q.bills.length],['missing','Unscheduled',q.missing.length]];
-    const more={work:'Scheduled work',cash:'Accounts',collections:'Payments received'};
+    const groups=[['bills','Invoices',q.bills.length],['due','Tasks',q.due.length],['leads','Leads',q.leads.length],['missing','Unscheduled',q.missing.length]];
+    const more={work:'Approved &amp; scheduled work',collections:'Payments received'};
     const revenue=revenueView(el,today,cashReady),{month,monthName,graph}=revenue;
     function detail(){
-      if(section==='focus'){
-        const urgent=[...q.due.map(r=>({date:r.date,html:()=>jobRow(r)})),...overdue.map(r=>({date:r.due,html:()=>billRow(r,true)}))].sort((a,b)=>a.date.localeCompare(b.date));
-        const review=q.estimates.map(({p,latest,state})=>({html:()=>row('opsEstimates',button(esc(p.name),'portalTool','estimates:'+p.id),
-          esc('Estimate '+(latest.number||'')+' · '+(state==='pending'?'Confirm send':'No send recorded')),button('View estimate','portalTool','estimates:'+p.id),'lead')}));
-        const missed=q.missed.map(a=>({html:()=>row('opsCalendar',button(esc(meetingName(a)),'openWalkLead',a.clientId),esc('Past walkthrough · '+meetingText(a)),button('Review','scheduleLead',a.clientId),'late')}));
-        const tasks=[...urgent,...missed,...review,...q.waiting.map(c=>({html:()=>leadRow(c,true)})),
-          ...q.missing.filter(r=>!q.estimates.some(e=>e.p===r.p)).map(r=>({html:()=>jobRow(r)}))];
-        if(!tasks.length)return q.later.length?`<div class="free-day">All caught up · Coming up</div>`+q.later.slice(0,3).map(jobRow).join(''):quiet('All caught up','No open follow-ups right now.');
-        return tasks.slice(0,el._showAll?tasks.length:4).map(t=>t.html()).join('')+(tasks.length>4?`<button type="button" data-expand-tasks>${el._showAll?'Show less':'View all '+tasks.length}</button>`:'');
-      }
       if(section==='leads')return q.leads.map(c=>leadRow(c)).join('')||quiet('No leads yet','Add a lead when a new request comes in.');
       if(section==='bills')return !cashReady?quiet('Invoices unavailable'):q.bills.length?
         pair('Outstanding',D.display(q.bills.reduce((n,r)=>n+r.balance,0)))+q.bills.map(r=>billRow(r)).join(''):quiet('No unpaid invoices');
       if(section==='collections')return !cashReady?quiet('Payments unavailable'):pair(esc(monthName),D.display(month.amount))+
         (month.entries.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(r=>row('opsReceipts',r.p?button(esc(r.p.name),'portalTool','receipts:'+r.p.id):button(esc(r.name),'openBilling',r.id),esc(format(r.date)),D.display(r.amount),'money')).join('')||quiet('No payments recorded this month'));
-      if(section==='cash')return f.data?f.data.balances.map((v,i)=>pair(['Regions business','Regions personal','Cash on hand'][i]||'Account',D.display(toCents(v)))).join('')+button('Financial dashboard','hubFinancials'):quiet('Open Financial Dashboard to check balances');
       if(section==='work'){
-        if(!active.some(p=>Number.isFinite(ledger.totals(p.id).days))&&f.fd?.days>0)return f.data.pipeline.filter(r=>Number(r.days)).map(r=>pair(esc(getProject(r.project_id)?.name||r.project||r.client||'Dashboard entry'),r.days+' days')).join('');
-        return active.map(p=>{
-          const days=ledger.totals(p.id).days;
-          return pair(button(esc(p.name),'portalTool','financials:'+p.id),days==null?'Set workdays':plural(Math.max(0,days),'day'));
-        }).join('')||quiet('No projects in progress');
+        return f.workRows.map(r=>pair(r.id?button(esc(r.name),'portalTool','financials:'+r.id):button(esc(r.name),'openChecks'),
+          r.days==null?'Set workdays':plural(r.days,'day'))).join('')||quiet('No approved or scheduled projects');
       }
       if(section==='missing')return q.missing.map(jobRow).join('')||quiet('Every open job has a date or visit');
       return (q.due.map(jobRow).join('')||quiet('No tasks due today'))+(q.later.length?`<div class="free-day">Upcoming</div>${q.later.map(jobRow).join('')}`:'');
@@ -3419,9 +3579,9 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       <button type="button" data-todo-toggle aria-expanded="${expanded}">To-do list <span></span></button>
     </aside><div class="ops-scroller"><div class="bc-work od-work ov-page business-home">
       ${operationsHeader(today,hour,true)}
-      <section class="ops-activity" aria-label="Business activity" hidden>
+      <section class="ops-activity" aria-label="Financial Overview" hidden>
         <header class="activity-cover">
-          <h3 class="op-activity-title">Business activity</h3>
+          <h3 class="op-activity-title">Financial Overview</h3>
           <svg class="activity-engraving" viewBox="0 0 280 125" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <g transform="rotate(-10 140 62)">
               <rect x="36" y="17" width="188" height="90" rx="5"/>
@@ -3431,20 +3591,25 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
               <path d="M138 83l9-13 9 8-18 5 14-11m-5-2 7-8 9 8-7 8m-2-16 74-41q9-2 5 7l-70 42"/>
             </g>
           </svg>
-          <div class="activity-actions">
-            <button type="button" data-action="openBilling">Invoices &amp; receipts</button>
-            <button type="button" data-action="quickPayment"><span aria-hidden="true">+</span> Record payment</button>
+          <div class="activity-actions" role="group" aria-label="Open Financial Dashboard tables">
+            <button type="button" data-action="financialTable" data-id="bills">Bills</button>
+            <button type="button" data-action="financialTable" data-id="materials">Expenses</button>
+            <button type="button" data-action="financialTable" data-id="payroll">Payroll</button>
           </div>
         </header>
+        <div class="activity-overview">${f.fd?FD.overview(f.fd,detailsOpen):button('Open Financial Dashboard','hubFinancials')}</div>
         <div class="activity-body">
-        ${activityChecks(f,today)}
+        ${activityChecks(f)}
         ${overviewMetrics(q,today,f,todaysAppointments.length)}
         <section class="desk-card inbox">
-          <div class="work-tabs" role="group" aria-label="Business activity">
+          <div class="work-tabs" role="group" aria-label="Financial Overview">
             ${groups.map(([id,label,count])=>`<button type="button" data-list="${id}" aria-pressed="${section===id}">${label}${count==null?'':`<b>${count}</b>`}</button>`).join('')}
           </div>
-          <div class="work-items">${more[section]?`<div class="desk-heading"><h3>${more[section]}</h3><button type="button" data-list="focus">Back</button></div>`:''}${detail()}</div>
-          <div class="ops-crew">${managesCrew()?button('Crew & rates','crewSettings'):''}${dayVisits.some(v=>v.project_id&&v.status!=='done')?button('Crew brief','dayBrief',day):''}</div>
+          <div class="work-items">${more[section]?`<div class="desk-heading"><h3>${more[section]}</h3><button type="button" data-list="bills">Back</button></div>`:''}${detail()}</div>
+          <div class="ops-crew">
+            <button type="button" data-action="openBilling">Invoices &amp; receipts</button>
+            <button type="button" data-action="quickPayment">Record payment</button>
+            ${managesCrew()?button('Crew & rates','crewSettings'):''}${dayVisits.some(v=>v.project_id&&v.status!=='done')?button('Crew brief','dayBrief',day):''}</div>
         </section>
         </div>
       </section>
@@ -3675,11 +3840,9 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       else if(b?.matches('[data-ts=person],[data-ts=view],.cal-layer-trigger,.op-fold'))calendarCue('tap');
     },true);
     wire();
-    const all=el.querySelector('[data-expand-tasks]');
-    if(all)all.onclick=()=>{el._showAll=!el._showAll;renderToday(el);};
     el.querySelectorAll('[data-list]').forEach(b=>b.onclick=()=>{
-      setOpen('activity',true);el._workList=b.dataset.list;el._showAll=false;renderToday(el);
-      const target=el.querySelector('.inbox'),selected=target.querySelector('.work-tabs [aria-pressed=true]')||target.querySelector('[data-list=focus]');
+      setOpen('activity',true);el._workList=b.dataset.list;renderToday(el);
+      const target=el.querySelector('.inbox'),selected=target.querySelector('.work-tabs [aria-pressed=true]')||target.querySelector('.work-items [data-list=bills]');
       selected?.focus({preventScroll:true});
       target.querySelector('.work-tabs').scrollIntoView({block:'nearest',inline:'nearest'});
     });
@@ -3941,8 +4104,12 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
   }
 
   const boardLabels={stickies:'Sticky Notes',plan:"ToDo",calendar:'Schedule & Timesheet',
-    processing:'Client Processing',income:'Income',activity:'Business activity',
+    processing:'Client Processing',income:'Income',activity:'Financial Overview',
     reports:'Project reports',photos:'Photos',portals:'Portals',toolbox:'Toolbox'};
+  // Toolbox and Portals start folded on every launch. Keep an explicit
+  // choice while working, including during live repaints and tab changes.
+  const startFolded=['toolbox','portals'];
+  const openedPanels=new Map();
   function bindSections(el){
     const home=el.querySelector('.business-home'),shell=el.querySelector('.ops-board');
     const rail=el.querySelector('.ops-tasks'),todo=rail.querySelector('[data-todo-toggle]');
@@ -3972,6 +4139,11 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     const array=(v,def)=>Array.isArray(v)?v.filter(id=>ids.includes(id)):def;
     let order=[...new Set([...array(pref.order,[]),...ids])];
     let closed=new Set(array(pref.closed,[]));
+    const opened=openedPanels.get(key);
+    for(const id of startFolded){
+      if(opened?.has(id))closed.delete(id);
+      else closed.add(id);
+    }
     if(!pref.order?.includes('processing')){
       const moving=['processing','stickies','plan'];
       order=order.filter(id=>!moving.includes(id));
@@ -4032,6 +4204,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       el._openTodo=mobileTodo;
       todo.setAttribute('aria-expanded',String(mobileTodo));
       if(save&&layoutKey()===key){
+        openedPanels.set(key,new Set(startFolded.filter(id=>!closed.has(id))));
         try{localStorage.setItem(key,JSON.stringify({order,closed:[...closed],sidebar:showTodo,mobileTodo,agendaOpen,padsPaired:true}));}
         catch{status('Layout changed for this visit only. Browser storage is unavailable.',true);}
       }
@@ -4096,7 +4269,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
           setSidebar(agendaOpen);
           closed=new Set(agendaOpen?[]:ids);
         }else if(b.hasAttribute('data-reset')){
-          order=ids.slice();closed=new Set();agendaOpen=true;setSidebar(true);mobileTodo=false;
+          order=ids.slice();closed=new Set(startFolded);agendaOpen=true;setSidebar(true);mobileTodo=false;
         }else return;
         arrange();rows();
       };
@@ -4172,34 +4345,39 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     return {total,bays,items};
   }
   const newRoom=()=>({name:'',lengths:'',floor:''});
-  const newSheet=()=>({name:'',height:'8',rooms:Array.from({length:5},newRoom),
-    fence:{lengths:'',join:'connected',space:'8',rails:'3',width:'5.5',gap:'0',bags:'1',waste:'0',fasteners:'2'}});
+  const fenceDefaults={lengths:'',join:'connected',space:'8',rails:'3',width:'5.5',gap:'0',bags:'1',waste:'0',fasteners:'2'};
+  const newSheet=()=>({name:'',height:'8',rooms:[newRoom()],fence:{...fenceDefaults}});
   function openToolbox(host){
     host.classList.add('op-toolbox');
     const owner=scope(),key=toolboxKey();
     let previous,book;
     try{
       previous=localStorage.getItem(key);
-      book=JSON.parse(previous)||{sheets:[newSheet()],index:0,tab:'rooms'};
+      book=JSON.parse(previous)||{sheets:[newSheet()],index:0,tab:'fence'};
       if(!Array.isArray(book.sheets)||!book.sheets[book.index]||
         !book.sheets.every(s=>Array.isArray(s.rooms)&&s.fence&&typeof s.height==='string'))throw Error();
     }catch{host.textContent='Could not open saved worksheets. Your saved data was left in place.';return;}
     let sheet=book.sheets[book.index];
     host.innerHTML=`
-      <div class="tb-sheets">
-        <input data-sheet-name aria-label="Worksheet name" placeholder="Job or address" maxlength="100">
-        <select data-sheets aria-label="Switch worksheet"></select>
-        <button data-tb-new>+ New</button>
-      </div>
       <div class="tb-tabs" role="group" aria-label="Calculator">
-        <button data-tool="rooms">Room SQFT</button><button data-tool="fence">Fence materials</button>
+        <button type="button" data-tool="fence">Fence materials</button><button type="button" data-tool="rooms">Room areas</button>
       </div>
       <div class="tb-panel"></div>
-      <div class="tb-foot"><span role="status"></span><button data-tb-remove>Delete worksheet</button></div>`;
+      <details class="tb-files">
+        <summary>Worksheets <span data-current-sheet></span></summary>
+        <div class="tb-sheets">
+          <label>Open worksheet<select data-sheets></select></label>
+          <label>Name<input data-sheet-name placeholder="Job or address" maxlength="100"></label>
+          <button type="button" data-tb-new>+ New</button>
+        </div>
+        <div class="tb-foot"><button type="button" data-tb-remove>Delete worksheet</button></div>
+      </details>
+      <small class="tb-save" role="status"></small>`;
     const $=selector=>host.querySelector(selector),panel=$('.tb-panel'),notice=$('[role=status]');
     const fmt=n=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:2}):'—';
     const label=i=>book.sheets[i].name.trim()||'Worksheet '+(i+1);
     const menu=()=>{
+      $('[data-current-sheet]').textContent=label(book.index);
       $('[data-sheets]').innerHTML=book.sheets.map((s,i)=>`<option value="${i}" ${book.index===i?'selected':''}>${esc(label(i))}</option>`).join('');
     };
     function save(){
@@ -4208,7 +4386,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         checkScope(owner);
         if(localStorage.getItem(key)!==previous)throw Error('A different window changed these worksheets. Reload the page before editing.');
         localStorage.setItem(key,data);previous=data;
-        notice.textContent='Saved in this browser';
+        if(notice.textContent!=='Saved in this browser')notice.textContent='Saved in this browser';
         notice.classList.remove('tb-warn');
         return true;
       }catch(err){
@@ -4242,7 +4420,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       const field=(k,title,hint,extra='')=>`<input data-room="${k}" aria-label="${title} for room ${i+1}" value="${esc(r[k])}" placeholder="${hint}" ${extra}>`;
       return `<div class="tb-row" data-index="${i}">
         <div>${field('name','Name','Room '+(i+1))}</div>
-        <div>${field('lengths','Wall lengths','10, 10, 11, 11')}<small class="tb-warn" hidden></small></div>
+        <div>${field('lengths','Wall lengths','10 × 11')}<small class="tb-warn" hidden></small></div>
         <div class="tb-wall"><span>Walls</span><output>—</output></div>
         <label class="tb-area"><span>Floor / ceiling each</span>${field('floor','Floor and ceiling area','—','inputmode="decimal"')}</label>
         <button data-tb-drop aria-label="Remove room ${i+1}" title="Remove room">−</button></div>`;
@@ -4254,7 +4432,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
           <div>Walls (ft²)<strong data-wall-sum></strong></div><div>Floor (ft²)<strong data-floor-sum></strong></div>
           <div>Ceiling (ft²)<strong data-ceiling-sum></strong></div>
         </div>
-        <p>Enter dimensions like 10 × 11 or walls like 10, 10, 11, 11. For other shapes, enter the floor area yourself.</p>
+        <p>Enter a room size (10 × 11) or individual wall lengths (10, 10, 11, 11). For irregular rooms, add the floor area.</p>
         <div class="tb-head"><span>Room</span><span>Wall lengths (ft)</span><span>Walls (ft²)</span><span>Floor / ceiling (ft² each)</span></div>
         <div class="tb-rows">${sheet.rooms.map(rowHTML).join('')}</div>
         <div class="tb-actions"><button data-tb-add>+ Add room</button><small data-room-note></small></div>`;
@@ -4277,7 +4455,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         $('[data-floor-sum]').textContent=$('[data-ceiling-sum]').textContent=fmt(floor);
         const note=$('[data-room-note]');
         note.classList.toggle('tb-warn',!!missing||!Number.isFinite(h));
-        note.textContent=!Number.isFinite(h)?'Enter a valid ceiling height.':missing?'Partial totals · check highlighted rows.':'Whole house · gross areas before openings';
+        note.textContent=!Number.isFinite(h)?'Enter a valid ceiling height.':missing?'Partial totals · check highlighted rows.':'Includes door and window openings';
       }
       function addRow(column='name'){
         const i=sheet.rooms.push(newRoom())-1;
@@ -4312,50 +4490,109 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     }
     function renderFence(){
       const f=sheet.fence;
-      const input=(name,title,mode='decimal')=>`<label>${title}<input data-fence="${name}" inputmode="${mode}" value="${esc(f[name])}" ${name==='lengths'?'placeholder="100 or 50, 100, 50"':''}></label>`;
-      panel.innerHTML=`<div class="tb-runs">
-        ${input('lengths','Fence runs (ft)','text')}
-        <label>Layout<select data-fence="join"><option value="connected">Shared corners</option><option value="separate">Separate runs</option><option value="loop">Closed loop</option></select></label>
+      // Keep the individual runs and custom settings of earlier sheets until
+      // the total length changes. A freshly entered total covers a single run.
+      const settings={...fenceDefaults,...f};
+      for(const key of ['space','width','gap','bags','fasteners','waste'])settings[key]=String(settings[key]??'');
+      const valid=!!fenceQuantities({...settings,join:'connected',lengths:'8',rails:'3'}).items;
+      const profile=valid?settings:fenceDefaults;
+      const runs=String(f.lengths||'').split(/[,;\n]/).map(feet);
+      const multi=!f.singleLength&&runs.length>1&&runs.every(Number.isFinite);
+      const total=multi?String(+runs.reduce((a,b)=>a+b,0).toFixed(6)):String(f.lengths||'');
+      panel.innerHTML=`<div class="tb-fence">
+        <div class="tb-measures">
+          <label>Total linear feet<span class="tb-amount">
+            <input data-fence="lengths" inputmode="decimal" aria-label="Total linear feet" placeholder="0" value="${esc(total)}">
+            <span aria-hidden="true">ft</span>
+          </span></label>
+          <label>Number of rails<span class="tb-amount">
+            <input data-fence="rails" inputmode="numeric" aria-label="Number of rails per section" value="${esc(String(settings.rails))}">
+            <span aria-hidden="true">per section</span>
+          </span></label>
+          <small>Exclude gate openings. Count gate hardware separately.</small>
         </div>
-        <p>Enter straight runs separated by commas. Exclude gate openings and count gate hardware separately.</p>
-        <div class="tb-fields">
-          ${input('space','Max post spacing (ft)','text')+input('rails','Rails per bay','numeric')+input('width','Picket width (in)')+input('gap','Gap (in)')}
-          ${input('bags','Concrete bags / post')+input('fasteners','Fasteners / joint','numeric')+input('waste','Extra stock (%)')}
-        </div>
-        <div class="tb-result" aria-live="polite"></div>
-        <p>Use a negative gap for overlap. Extra stock applies to rails, pickets and fasteners. Each rail spans one bay. Fasteners count each rail end and each picket-to-rail joint.</p>`;
-      $('[data-fence=join]').value=f.join;
+        <div class="tb-result" aria-live="polite" aria-atomic="true"></div>
+      </div><small class="tb-basis"></small>`;
+      const length=$('[data-fence=lengths]'),rail=$('[data-fence=rails]');
+      let legacy=multi;
       function update(){
-        const result=fenceQuantities(f);
-        $('.tb-result').innerHTML=result.items?`<strong>${fmt(result.total)} ft &nbsp; · &nbsp; ${fmt(result.bays)} bays</strong>
-          <div class="tb-summary">${result.items.map(([name,n])=>`<div>${name}<strong>${fmt(n)}</strong></div>`).join('')}</div>`:
-          `<p class="${result.note?'tb-warn':''}">${result.note||'Enter the run lengths to see your materials list.'}</p>`;
+        const lengthError=length.value.trim()&&!Number.isFinite(feet(length.value));
+        const railError=!/^\d+$/.test(rail.value.trim())||Number(rail.value)<1;
+        const data={...profile,lengths:legacy?f.lengths:length.value,rails:rail.value,join:legacy?f.join:'connected'};
+        const result=lengthError||railError?{}:fenceQuantities(data);
+        const note=lengthError?'Enter a positive total in feet.':railError?'Enter a whole number of rails, at least 1.':
+          result.note?'Check the length and number of rails.':'';
+        length.setAttribute('aria-invalid',String(!!lengthError));
+        rail.setAttribute('aria-invalid',String(railError));
+        const bays=result.items?fmt(result.bays)+(result.bays===1?' section':' sections'):'';
+        const list=result.items?'<dl>'+result.items.map(([name,n])=>
+          `<div><dt>${name}</dt><dd>${fmt(n)}</dd></div>`).join('')+'</dl>':
+          `<p class="${note?'tb-warn':''}">${note||'Enter the total length to see quantities.'}</p>`;
+        $('.tb-result').innerHTML=`<div class="tb-list-title"><strong>Materials</strong><span data-bays>${bays}</span></div>${list}`;
+        const gap=Number(data.gap),bags=Number(data.bags),fasteners=Number(data.fasteners);
+        const facts=[
+          legacy?runs.length+' saved runs ('+(data.join==='separate'?'separate':data.join==='loop'?'closed loop':'shared corners')+')':'',
+          !valid?'Using standard settings':'',
+          fmt(feet(data.space))+' ft max spacing',
+          fmt(Number(data.width))+'″ pickets'+(gap?' with '+fmt(Math.abs(gap))+'″ '+(gap<0?'overlap':'gap'):''),
+          fmt(bags)+(bags===1?' bag':' bags')+' per post',
+          fmt(fasteners)+(fasteners===1?' fastener':' fasteners')+' per joint',
+          Number(data.waste)?fmt(Number(data.waste))+'% extra stock':''
+        ];
+        $('.tb-basis').textContent=facts.filter(Boolean).join(' · ');
       }
-      for(const field of panel.querySelectorAll('[data-fence]'))field.oninput=()=>{
-        f[field.dataset.fence]=field.value;save();update();
+      length.oninput=()=>{
+        legacy=false;
+        // A pasted thousands separator is not a boundary between saved runs.
+        if(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(length.value.trim()))length.value=length.value.replaceAll(',','');
+        f.lengths=length.value;f.singleLength=true;f.join='connected';save();update();
       };
+      rail.oninput=()=>{f.rails=rail.value;save();update();};
       update();
     }
     selectSheet(book.index);
     notice.textContent='Worksheets save in this browser';
   }
 
+
   function renderReports(el){
-    const projects=ledger.ordered().filter(isOwner);
-    const amount=n=>Number.isFinite(n)?centsLabel(n):'—';
-    el.innerHTML=`<section class="op-directory">
-      <div class="op-lead"><h2>Project reports</h2><div>${button('Financial dashboard','hubFinancials')}</div></div>
-      <input type="search" placeholder="Find a project or client" aria-label="Find a project or client">
-      <div class="op-reports">${projects.map(p=>{
-        const totals=ledger.totals(p.id),client=customer(p)?.name;
-        return `<article>
-          <div><strong>${esc(p.name)}</strong><small>${esc(client||'')}</small></div>
-          <div><small>Project total</small>${amount(totals.total)}</div>
-          <div><small>Received</small>${amount(totals.received)}</div>
-          <div><small>Balance</small>${amount(totals.total==null?null:totals.total-totals.received)}</div>
-          ${button('Open report','portalTool','report:'+p.id)}
-        </article>`;
-      }).join('')}</div><p data-empty ${projects.length?'hidden':''}>No matching projects.</p>
+    const projects=ledger.ordered().filter(isOwner),ready=window.HubOutstanding?.()!=null;
+    const columns=[['total','Project total'],['received','Received'],['remaining','Balance']];
+    const figures=t=>`<dl class="op-report-figures">${columns.map(([key,label])=>
+      `<div><dt>${label}</dt><dd data-report-amount="${key}">${!ready?'&mdash;':Number.isFinite(t[key])?centsLabel(t[key]):'Not set'}</dd></div>`
+    ).join('')}</dl>`;
+    // Each project's ledger already reconciles payments, changes and manual edits.
+    // An unpriced job can contribute receipts but has no known balance to add.
+    const sums={total:0,received:0,remaining:0};
+    let unpriced=0;
+    const reports=projects.map(p=>{
+      const totals=ledger.totals(p.id),client=customer(p)?.name;
+      for(const [key] of columns)if(Number.isFinite(totals[key]))sums[key]+=totals[key];
+      if(!Number.isFinite(totals.total))unpriced++;
+      return `<article class="op-report-line">
+        <div class="op-report-name"><strong>${esc(p.name)}</strong>${client?`<small>${esc(client)}</small>`:''}</div>
+        ${button('Open report','portalTool','report:'+p.id)}
+        ${figures(totals)}
+      </article>`;
+    }).join('');
+    if(unpriced&&unpriced===projects.length)sums.total=sums.remaining=null;
+    const count=projects.length,summary=count+' project'+(count===1?'':'s');
+    el.innerHTML=`<section class="op-directory op-project-reports">
+      <div class="op-lead"><h2>Project reports</h2>
+        <input type="search" placeholder="Project or client" aria-label="Find a project or client">
+        ${button('Financial dashboard','hubFinancials')}
+      </div>
+      <div class="op-report-line op-report-head" aria-hidden="true">
+        <span>Project</span><div class="op-report-figures">${columns.map(([,label])=>'<span>'+label+'</span>').join('')}</div>
+      </div>
+      <div class="op-reports">${reports}</div>
+      <p data-empty ${count?'hidden':''}>${count?'No matching projects.':'No projects yet.'}</p>
+      <footer class="op-report-line op-report-total">
+        <div class="op-report-name"><strong>All projects</strong><small>${summary}</small></div>
+        ${figures(sums)}
+      </footer>
+      ${!ready?'<p class="op-report-note">Waiting for billing records.</p>':unpriced?
+        `<p class="op-report-note">${unpriced} ${unpriced===1?'project has':'projects have'} no price yet. Receipts are included, but totals and balances cover priced projects only.</p>`:''}
     </section>`;
     const rows=[...el.querySelectorAll('.op-reports article')];
     el.querySelector('input').oninput=e=>{
@@ -4431,7 +4668,8 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         },0);
       },'Check backup');
   }
-  return {mountClientPads,mountProjectPads,finishButton,crewNames:()=>crew().map(m=>m.name).filter(Boolean),projectForecast,syncForecasts,renderReports,renderToday,estimateLayout,projectPanel,schedulePanel,visit,contactToggle,contactDates,openMeeting,meetingText,updateOverviews,cellFocus,restoreCell,afterSheetUpdate,actions:{backupDialog,calendarFile,visitReminder,
+  return {mountClientPads,mountProjectPads,finishButton,crewNames:()=>crew().map(m=>m.name).filter(Boolean),projectForecast,projectCosts,syncForecasts,renderReports,renderToday,estimateLayout,projectPanel,schedulePanel,visit,contactToggle,contactDates,openMeeting,meetingText,updateOverviews,cellFocus,restoreCell,afterSheetUpdate,actions:{backupDialog,calendarFile,visitReminder,
+    financialTable:section=>window.OpenHubFinancials?.(section),
     openChecks:()=>window.OpenHubFinancials?.('checks'),
     openBilling:id=>HubDocuments.book('all',id),
     quickInvoice:()=>HubDocuments.book('invoice'),quickPayment:id=>HubDocuments.book('receipt',id),

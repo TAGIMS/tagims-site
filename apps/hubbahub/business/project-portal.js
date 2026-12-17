@@ -100,6 +100,47 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       {opacity:1,transform:'none'}
     ],{duration:235,easing:ease});
   }
+  // Check dates are forecasts. A project's DONE event is not a payment date.
+  function nextCheck(id,outstanding,today,estimate){
+    const dates=values=>values.filter(value=>{
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+      const d=new Date(value+'T00:00:00Z');
+      return Number.isFinite(+d)&&d.toISOString().slice(0,10)===value;
+    }).sort();
+    const checks=dates(ledger.pendingChecks(id).map(r=>r.date));
+    const due=dates(outstanding.filter(r=>r.projectId===id&&r.balance>0).map(r=>r.due));
+    const upcoming=day=>day>=today;
+    const manual=dates([estimate])[0];
+    const day=checks.find(upcoming)||manual||due.find(upcoming)||checks[0]||due[0];
+    const linked=checks.includes(day);
+    if(!day)return ['Not set','',true];
+    const label=new Date(day+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+    return [label,day<today?'Past due':!linked&&!manual?'Invoice due':'',!checks.length];
+  }
+  function projectFinancials(p,t,owner,open,forecast,today){
+    const outstanding=window.HubOutstanding?.(),ready=outstanding!=null;
+    const money=n=>Number.isFinite(n)?esc(D.display(n)):'Not set';
+    const balance=ready?t.remaining:null;
+    const [date,note,editable]=!ready?['—']:balance<0?['None due']:balance===0?['Paid in full']:nextCheck(p.id,outstanding,today,t.nextCheckDate);
+    const amount=(key,label,value,sign='',note='')=>
+      `<div data-project-metric="${key}"><dt>${label}</dt><dd><span aria-hidden="true">${sign}</span>${owner?sourceButton(key,label,value):'<strong>'+value+'</strong>'}${note?`<small>${note}</small>`:''}</dd></div>`;
+    const action=(key,label,value,hint,cmd,id,tip)=>{
+      const arrow='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+      const text=cmd?`<button type="button" data-action="${cmd}" data-id="${esc(id)}" aria-label="${tip}, ${value}" title="${tip}">${value}${arrow}</button>`:value;
+      return `<div data-project-metric="${key}"><dt>${label}</dt><dd>${text}${hint?`<small>${hint}</small>`:''}</dd></div>`;
+    };
+    const cost=open?forecast?.total:0;
+    const set=owner&&editable;
+    return `<dl class="jf-math" aria-label="Balance calculation">
+      ${amount('total','Project total',ready?money(t.total):'—')}
+      ${amount('received','Amount received',ready?money(t.received):'—','−')}
+      ${amount('balance','Remaining balance',ready?money(balance):'—','=',balance<0?'Client credit':'')}
+    </dl><dl class="jf-next">
+      ${action('check','Next check date (est.)',set&&date==='Not set'?'Set check date':date,note,set?'projectCheckDate':'',p.id,'Set estimated check date')}
+      ${owner?action('expenses','Remaining expenses (est.)',ready?money(cost):'—',cost!=null&&open&&forecast?.partial?'Partial':'','portalJump','report','Open project expense report'):''}
+    </dl>`;
+  }
+
   // Only the owning workspace can enter local overrides. Derived amounts
   // always use the selected data source and never write to invoices or costs.
   function financialSummary(p,t,data,owner,open){
@@ -118,82 +159,224 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const today=businessDate(),late=t.doneDate&&t.doneDate<today;
     const finish=t.doneDate?(late?'Past due ':'DONE ')+new Date(t.doneDate+'T12:00:00')
       .toLocaleDateString('en-US',{month:'short',day:'numeric',year:t.doneDate.slice(0,4)===today.slice(0,4)?undefined:'numeric'}):'';
-    const metric=(key,label,value,note='',tone='')=>
-      `<div data-fin-value="${key}" data-tone="${tone}"><dt>${label}</dt><dd>${value}</dd><small>${note}</small></div>`;
     const row=(key,label,value,extra='')=>
       `<div><dt>${label}${extra?' <small>'+extra+'</small>':''}</dt><dd>${key?field(key,label,value):dollars(value)}</dd></div>`;
     const amount=t.remaining,billed=t.manual.invoiced??(ready?data.invoiced??0:null);
     const paid=ready?t.received:null;
     const logged=t.manual.logged??(ready&&owner?(data.costs||[]).reduce((n,r)=>n+(!r.deleted&&Number.isSafeInteger(r.amount)?r.amount:0),0):null);
-    const collected=paid!=null&&t.total>0?(Math.round(paid/t.total*1000)/10).toLocaleString('en-US')+'% collected':'';
-    const balance=metric('balance',amount<0?'Client credit':'Balance to collect',
-      dollars(ready&&amount!=null?Math.abs(amount):null),collected,amount<0?'warn':'');
+    const collected=paid!=null&&t.total>0?(paid/t.total).toLocaleString('en-US',{style:'percent',maximumFractionDigits:1})+' collected':'';
     const billing=row('total','Project total',t.total)+
       (t.delta?row('','Approved changes',t.delta,'Included'):'')+
-      row('invoiced','Invoiced',billed)+row('received','Received to date',paid);
+      row('invoiced','Invoiced',billed)+row('received','Received to date',paid,collected);
     const source=owner?`<div class="jf-source" role="group" aria-label="Financial data source">
        <button type="button" data-jf-source="project" aria-pressed="${!t.useManual}" title="Use project records and forecast budgets">Project data</button>
        <button type="button" data-jf-source="manual" aria-pressed="${t.useManual}" title="Apply saved edits. Other fields still follow the project.">Manual</button>
       </div>`:'';
     const group=(label,action,body)=>`<div class="jf-group"><div class="jf-heading"><b>${label}</b>${action}</div><dl>${body}</dl></div>`;
-    // Collections change future cash flow, but never the project's margin.
-    function result(cost,partial=false,unlogged=0){
-      const profit=t.total==null||cost==null?null:t.total-cost;
-      const ratio=profit!=null&&t.total>0?profit/t.total:null;
-      const percent=ratio==null?'&mdash;':ratio.toLocaleString('en-US',{style:'percent',minimumFractionDigits:1,maximumFractionDigits:1});
-      const tone=profit<0?'warn':profit>0&&!partial?'good':'';
-      const warning=t.total==null?'Set project total':t.total===0?'No revenue':partial?'Known costs only':'';
-      return metric('margin','Project margin',percent,warning,tone)+
-        metric('profit',open?'Est. profit':'Project profit',dollars(profit),'',tone)+
-        metric('expenseTotal','Expenses',dollars(cost),unlogged?dollars(unlogged)+' marked bought':'');
+    const costs=owner?desk.projectCosts(p.id,t,open):null;
+    const f=costs?.f;
+    const forecast=f?`<button type="button" class="jf-edit project-forecast" data-action="editForecast" data-id="${esc(p.id)}">${glyph('edit')}Edit forecast</button>`:'';
+    const project=group('Project totals',source,billing+(owner?row('logged','Expenses logged',logged):''));
+    let expenses='',outcome='',note='';
+    if(f){
+      const trips=t.plan.trips,r=f.left;
+      const rate=t.manual.labor!=null?'Manual':f.rate!=null?dollars(f.rate).replace(/\.00$/,'')+'/day':'Rate not set';
+      expenses=group('Remaining costs',forecast,
+        row('materials','Materials',r.materials)+row('labor','Payroll',r.labor,rate)+
+        row('misc','Fuel, supplies &amp; overhead',f.misc,f.misc!=null&&f.miscPartial?'Partial':'')+
+        row('disposal','Dump fees',r.disposal,trips>0?esc(trips)+' trip'+(trips===1?'':'s')+' planned':'')+
+        row('days','Workdays left',t.days,t.override?'Manual':finish));
     }
-    let summary=balance,breakdown,outcome='';
-    if(owner&&open){
-      const f=desk.projectForecast(p.id,t),r=f.left;
-      const after=ready&&amount!=null?amount-(f.total??0):null;
-      // Match the Materials forecast. Count a marked purchase once, even if a
-      // receipt also exists. A manually entered spent total already covers it.
-      const unlogged=t.manual.logged==null&&t.plan.materials==null?
-        Math.max(0,(data.materialBought||0)-f.spent.materials):0;
-      outcome=result(ready&&logged!=null?logged+unlogged+(f.total??0):null,f.partial,unlogged);
-      const dateText=t.override?'Manual'+(finish?' &middot; '+finish:''):finish||(t.days==null?'Set a DONE date':'Project estimate');
-      const note=f.partial?(f.total==null?'No costs entered':'Partial estimate'):
-        t.manual.labor!=null?'Manual payroll':'Payroll '+dollars(f.rate).replace(/\.00$/,'')+'/day';
-      summary+=metric('expenses','Est. expenses left',dollars(ready?f.total??0:null),note,f.partial?'partial':'')+
-        metric('cash','Est. net cash flow',dollars(after),
-          after==null?(ready?'Set project total':'Loading records'):
-            (amount<0?'&minus;Credit':'To collect')+' &minus; '+(f.partial?'known costs':'costs left'),
-          after<0?'warn':after!=null&&!f.partial?'good':'')+
-        metric('days','Workdays left',field('days','Workdays left',t.days),dateText,late?'warn':'');
-      const forecast=`<button type="button" class="jf-edit project-forecast" data-action="editForecast" data-id="${esc(p.id)}">${glyph('edit')}Edit forecast</button>`;
-      const trips=t.plan.trips;
-      breakdown=group('Project totals',source,billing+row('logged','Expenses logged',logged))+
-        group('Remaining expenses',forecast,row('materials','Materials',r.materials)+row('labor','Payroll',r.labor)+
-          row('misc','Fuel, supplies &amp; overhead',f.misc,f.misc!=null&&f.miscPartial?'Partial':'')+
-          row('disposal','Dump fees',r.disposal,trips>0?esc(trips)+' trip'+(trips===1?'':'s')+' planned':''));
-    }else{
-      breakdown=group('Billing',source,billing+(owner?row('logged','Expenses logged',logged):''));
+    if(owner){
+      const {issues,materials,payroll,other,profit,cost,adjustment,pct,after,labor}=costs;
+      const tone=profit<0?'warn':profit>0&&!f?.partial?'good':'';
+      const item=(key,label,val,op='',color='')=>`<div data-fin-value="${key}" data-tone="${color}"><dt>${label}</dt>
+        <dd>${op?`<span aria-hidden="true">${op}</span>`:''}${sourceButton(key,label,val)}</dd></div>`;
+      const price=n=>ready?dollars(n):'—';
+      const missingMaterials=f&&f.left.materials==null&&!materials;
+      const missingPayroll=labor.state!=='ready'||f&&f.payroll==null&&!labor.actual;
+      const unknownOther=f&&f.misc==null&&f.left.disposal==null&&!costs.otherRows.length;
+      const result=open?'Estimated profit':'Project profit';
+      note=issues.length?issues.join(' · '):f?.partial?'Partial forecast · Includes known costs only.':'';
+      const math=`<dl class="jf-math" aria-label="Profit calculation">
+        ${item('total','Project total',price(t.total),' ')}
+        ${item('materials','Materials',missingMaterials?'Set cost':price(materials),'−')}
+        ${item('payroll','Payroll',missingPayroll?(labor.state==='loading'?'Loading…':'Review'):price(payroll),'−')}
+        ${item('other','Other expenses',unknownOther?'Not set':price(Math.abs(other)),other<0?'+':'−')}
+        ${adjustment?item('adjustment','Manual adjustment',price(Math.abs(adjustment)),adjustment<0?'+':'−'):''}
+        ${item('profit',result,dollars(profit),'=',tone)}
+      </dl>`;
+      outcome=`<div class="jf-profit">
+        <div class="jf-overview jf-profit-lines">${math}
+          <dl class="jf-yield" aria-label="Project profitability">
+            ${item('margin','Project margin',pct,'',tone)}
+            ${item('expenseTotal',issues.length||f?.partial?'Known costs':'Total costs',price(cost))}
+            ${open?item('cash','Net cash forecast',dollars(after),'',after<0?'warn':''):''}
+          </dl>
+        </div></div>`;
     }
-    if(owner&&!open){
+    const margin=owner?`<details class="jf-margin">
+        <summary>${glyph('chevron')}Margin<small>${open?'Actuals + forecast':'Recorded costs'}</small></summary>
+        ${outcome}
+        <span class="jf-note" role="status">${esc(note)}</span>
+      </details>
+      <details class="jf-adjust"><summary>${glyph('chevron')}Breakdown &amp; adjustments</summary>
+        <div class="jf-details">${project}${expenses}</div>
+        <small class="jf-guidance">Edit an underlined value. Clear it to use project data.</small>
+        <span class="jf-error" role="alert"></span>
+      </details>`:project;
+    const progress=paid!=null&&t.total>0?Math.max(0,Math.min(100,paid/t.total*100)):null;
+    const brief=progress==null?'':`<progress value="${progress}" max="100" aria-label="Amount collected"></progress>${esc(collected)}`;
+    return {margin,brief,overview:projectFinancials(p,t,owner,open,f,today)};
 
-      const net=logged==null||t.total==null?null:t.total-logged;
-      summary+=metric('expenses','Expenses logged',dollars(logged),t.manual.logged!=null?'Manual':'Includes refunds')+
-        metric('net','Total less expenses',dollars(net),'Based on logged costs',net<0?'warn':'')+
-        metric('margin','Project margin',net!=null&&t.total>0?(net/t.total).toLocaleString('en-US',{style:'percent',minimumFractionDigits:1,maximumFractionDigits:1}):'&mdash;','Based on logged costs',net<0?'warn':net>0?'good':'');
-    }
-    return `<div class="jf-summary">
-      ${outcome?`<dl class="jf-outcome" aria-label="Project profitability" title="Project margin is profit divided by the full project total. Expenses include logged and remaining costs.">${outcome}</dl>`:''}
-      <dl class="jf-metrics" aria-label="Financial summary">${summary}</dl>
-      </div>
-      <div class="jf-details">${breakdown}</div>
-      ${owner?'<small class="jf-guidance">Edit any underlined value. Clear it to use project data.</small><span class="jf-error" role="alert"></span>':''}`;
   }
+  function sourceButton(key,label,value){
+    return `<button type="button" class="jf-drill" data-jf-info="${key}" aria-label="${label}, ${value}. View source" title="View ${label.toLowerCase()} details">${value}</button>`;
+  }
+  function inspectAmount(trigger){
+    const root=trigger.closest('.pr-project'),id=root?.dataset.projectContextId;
+    const p=S.data.projects.find(r=>r.id===id);
+    const account=HubDocuments.owner();
+    if(!p||!(S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id))return;
+    const k=trigger.dataset.jfInfo,t=ledger.totals(id),open=jobInfo(p).open;
+    const c=desk.projectCosts(id,t,open),{job,f,labor}=c;
+    const cash=n=>Number.isFinite(n)?D.display(n):'Not set';
+    const day=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'';
+    const line=(label,value,kind='')=>`<div class="ji-row ${kind}"><dt>${esc(label)}</dt><dd>${esc(typeof value==='string'?value:cash(value))}</dd></div>`;
+    const link=(key,label)=>`<button type="button" data-inspect-link="${key}">${label}</button>`;
+    const entries=(title,rows)=>rows.length?`<details><summary>${title} (${rows.length})</summary><dl>${rows.join('')}</dl></details>`:'';
+    const expenses=rows=>entries('Expense entries',rows.map(r=>line([day(r.date),r.employee||r.category,r.note].filter(Boolean).join(' · '),r.amount)));
+    const forecast=f?link('forecast','Edit forecast'):'';
+    const adjust=key=>link('edit-'+key,'Adjust amount');
+    const report=link('report','Expense sheet');
+    let title,body='',hint='',records='',actions='';
+    if(k==='total'){
+      title='Project total';
+      body=line(t.manual.total!=null?'Manual project total':job.total!=null?'Selected estimate':t.base!=null?'Project budget':'Estimate',t.total==null?null:t.total-t.delta)+
+        line('Approved changes',t.delta)+line(title,t.total,'result');
+      records=entries('Linked estimates',(job.estimates||[]).map(r=>line(r.number||'Estimate',r.amount)));
+      actions=link('estimates','Estimates')+link('changes','Change orders')+adjust('total');
+    }else if(k==='received'||k==='balance'){
+      title=k==='balance'?'Remaining balance':'Amount received';
+      body=line('Receipts',job.received||0)+line('Earlier project payments',t.auto.received-(job.received||0))+
+        (t.received!==t.auto.received?line('Manual adjustment',t.received-t.auto.received):'')+
+        line('Amount received',t.received,'result');
+      if(k==='balance')body+=line('Project total',t.total)+line('Less payments',-t.received)+line('Remaining balance',t.remaining,'result');
+      records=entries('Payments',(job.collections||[]).map(r=>line(day(r.date),r.amount)));
+      actions=link('payments','Payments')+adjust('received');
+    }else if(k==='materials'){
+      title='Materials';
+      body=line('Expense sheet',c.materialsPaid)+(c.listExtra?line('Additional purchases marked bought',c.listExtra):'')+
+        (f?line(t.manual.materials!=null?'Manual amount left':'Materials left',f.left.materials):'')+line('Materials total',c.materials,'result');
+      hint=f&&t.manual.materials==null?(t.plan.materials!=null?'Budget of '+cash(t.plan.materials)+' less logged materials.':
+        f.list!=null?'List budget of '+cash(f.list)+'. Purchases marked bought and logged materials count once, using the larger amount.':
+        'Add a materials list or enter a budget. Enter zero if no further purchases are needed.'):'';
+      records=expenses(c.receipts);
+      actions=link('materials','Materials lists')+report+forecast+(f?adjust('materials'):'');
+    }else if(k==='payroll'){
+      title='Payroll';
+      const daily=t.manual.labor==null;
+      body=line('Logged labor',labor.logged)+line('Completed timesheet pay',labor.state==='ready'?labor.earned:'Unavailable')+
+        (labor.overlap?line('Less matching labor',-labor.overlap):'')+line('Labor to date',labor.actual,'subtotal');
+      if(f){
+        if(daily)body+=line('Remaining workdays',t.days==null?'Not set':String(t.days))+
+          line(labor.fallback?'Saved crew rates per day':'Dashboard payroll per day',labor.rate)+
+          (f.credited?line('Less labor counted today',-f.credited):'');
+        body+=line(daily?'Forecast wages left':'Manual wages left',f.payroll,'subtotal');
+      }
+      body+=line('Payroll total',c.payroll,'result');
+      const notes=[];
+      if(labor.state!=='ready')notes.push(labor.state==='loading'?'Loading timesheet.':'Timesheet unavailable. Only known labor is shown.');
+      if(labor.unpriced.length)notes.push('Open shifts and shifts missing rates are excluded until completed and priced.');
+      if(f&&f.payroll==null)notes.push(t.days==null?'Set remaining workdays in the forecast.':'Set day rates or enter a manual payroll forecast.');
+      if(labor.overlap)notes.push('Labor is matched by employee and date. Unassigned labor offsets remaining timesheet pay for that date.');
+      notes.push('Owner time is excluded.');
+      hint=notes.join(' ');
+      records=entries('Timesheet',labor.wages.map(r=>line([day(r.date),r.name,r.workDay?'1 day':r.hours.toFixed(2)+' hours',r.rate!=null?cash(r.rate)+(r.workDay?'/day':'/hr'):''].filter(Boolean).join(' · '),r.open?'In progress':r.amount??'No rate')))+
+        expenses(labor.labor)+(f&&daily?entries('Daily rates',labor.team.map(r=>line(r.name||'Crew member',r.rate))):'');
+      actions=link('timesheet','Timesheet')+report+(f?link(labor.fallback?'crewSettings':'rates','Day rates')+forecast+adjust('labor'):'');
+    }else if(k==='other'){
+      title='Other expenses';
+      const groups=new Map();
+      for(const r of c.otherRows)groups.set(r.category,(groups.get(r.category)||0)+r.amount);
+      body=[...groups].map(([group,n])=>line(group,n)).join('')+
+        line('Logged, net of refunds',c.otherPaid,'subtotal')+
+        (f?line('Fuel, supplies and overhead left',f.misc)+line('Dump fees left',f.left.disposal):'')+
+        line('Other expenses total',c.other,'result');
+      records=expenses(c.otherRows);
+      actions=report+forecast+(f?adjust('misc'):'');
+    }else if(k==='adjustment'){
+      title='Manual adjustment';
+      body=line('Manual spending total',t.manual.logged)+line('Less costs to date',-(c.logged+c.listExtra+labor.increment))+line('Adjustment',c.adjustment,'result');
+      hint='This override replaces recorded spending. Clear Expenses logged to use the source records.';
+      actions=adjust('logged')+report;
+    }else if(k==='cash'&&f){
+      title='Net cash forecast';
+      body=line('Remaining balance',t.remaining)+line('Less remaining expenses',f.total==null?null:-f.total)+line(title,c.after,'result');
+      hint='This is the cash still expected after future costs. Payments already received are excluded.';
+      actions=link('payments','Payments')+forecast;
+    }else{
+      title=k==='expenseTotal'?'Total costs':k==='margin'?'Project margin':open?'Estimated profit':'Project profit';
+      body=line('Materials',c.materials)+line('Payroll',c.payroll)+line('Other expenses',c.other)+
+        (c.adjustment?line('Manual adjustment',c.adjustment):'')+line('Total costs',c.cost,'subtotal')+
+        line('Project total',t.total)+line('Less costs',-c.cost)+line(open?'Estimated profit':'Project profit',c.profit,'result')+
+        line('Profit ÷ project total',c.pct);
+      hint=c.issues.length?c.issues.join(' · '):f?.partial?'Partial forecast. Only known costs are included.':'Profit uses the full project total before payments.';
+      actions=report+forecast;
+    }
+    const modal=document.createElement('dialog');
+    modal.className='ops-dialog jf-inspect';
+    modal.setAttribute('aria-label',title);
+    modal.innerHTML=`<header><div><h2>${esc(title)}</h2><small>${esc(p.name)}</small></div><button type="button" data-close aria-label="Close">×</button></header>
+      <dl>${body}</dl>${hint?`<p>${esc(hint)}</p>`:''}${records}<footer>${actions}</footer>`;
+    const guard=()=>{if(account!==HubDocuments.owner()||!S.data.projects.some(j=>j.id===id))modal.close();};
+    const stop=S.on(guard);
+    modal.onclose=()=>{stop?.();modal.remove();};
+    modal.onclick=e=>{
+      if(e.target.closest('[data-close]'))return modal.close();
+      const key=e.target.closest('[data-inspect-link]')?.dataset.inspectLink;
+      if(!key)return;
+      modal.close();
+      if(account!==HubDocuments.owner()||!root.isConnected)return;
+      if(key.startsWith('edit-')){
+        root.querySelector('.jf-adjust').open=true;
+        const field=root.querySelector('[data-jf-entry="'+key.slice(5)+'"]');
+        field?.focus();field?.scrollIntoView({block:'center'});
+      }else if(key==='forecast')root.querySelector('[data-action=editForecast]')?.click();
+      else if(key==='crewSettings')desk.actions.crewSettings();
+      else if(key==='rates')window.OpenHubFinancials?.('payroll');
+      else if(key==='timesheet')OpsWidgets.openBusinessSection('opsTimesheet',root.closest('[data-ops-type=opsCRM]'));
+      else{
+        const tab=root.querySelector('.pr-tabs [data-id="'+key+'"]');
+        if(tab){tab.click();reveal(root,key);}
+      }
+    };
+    document.body.append(modal);
+    modal.showModal();
+  }
+  document.addEventListener('click',event=>{
+    const target=event.target.closest('.job-finances [data-jf-info]');
+    if(target)inspectAmount(target);
+  });
+  window.addEventListener('hub-project-wages',syncFinancials);
+
   function paint(view,preview){
     const id=view.dataset.financeView,p=S.data.projects.find(x=>x.id===id);
     if(!p||!view.isConnected)return;
     const owner=S.mode==='demo'||p.owner_id===S.user?.id;
     const tpl=document.createElement('template');
-    tpl.innerHTML=financialSummary(p,preview||ledger.totals(id),window.HubJobTotals?.(id)||{},owner,jobInfo(p).open);
+    const summary=financialSummary(p,preview||ledger.totals(id),window.HubJobTotals?.(id)||{},owner,jobInfo(p).open);
+    const header=view.closest('.jd-overview');
+    const overview=header?.querySelector('.jf-balance .jf-overview');
+    if(overview){
+      const target=overview.contains(document.activeElement)?document.activeElement.dataset:null;
+      overview.innerHTML=summary.overview;
+      if(target?.action)overview.querySelector('[data-action="'+target.action+'"]')?.focus({preventScroll:true});
+      if(target?.jfInfo)overview.querySelector('[data-jf-info="'+target.jfInfo+'"]')?.focus({preventScroll:true});
+    }
+    const brief=header?.querySelector('.jf-brief');
+    if(brief)brief.innerHTML=summary.brief;
+    tpl.innerHTML=summary.margin;
     const next=tpl.content;
     // Keep input nodes mounted while tabbing, editing, or receiving new Dashboard rates.
     for(const el of view.querySelectorAll('[data-jf-entry]')){
@@ -206,17 +389,18 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     for(const b of view.querySelectorAll('[data-jf-source]')){
       b.setAttribute('aria-pressed',next.querySelector('[data-jf-source="'+b.dataset.jfSource+'"]').getAttribute('aria-pressed'));
     }
-    for(const node of view.querySelectorAll('[data-fin-value]')){
-      const fresh=next.querySelector('[data-fin-value="'+node.dataset.finValue+'"]');
-      if(!fresh)continue;
-      node.dataset.tone=fresh.dataset.tone;
-      for(const selector of ['dt','small','dd']){
-        const child=node.querySelector(selector);
-        if(!child.querySelector('input'))child.textContent=fresh.querySelector(selector).textContent;
-      }
+    const profit=view.querySelector('.jf-profit');
+    if(profit){
+      const active=profit.contains(document.activeElement)?document.activeElement.dataset.jfInfo:null;
+      profit.replaceChildren(...next.querySelector('.jf-profit').childNodes);
+      if(active)profit.querySelector('[data-jf-info="'+active+'"]')?.focus({preventScroll:true});
     }
-    const label=view.querySelector('[data-jf-entry="misc"]')?.closest('dd').previousElementSibling;
-    if(label)label.innerHTML=next.querySelector('[data-jf-entry="misc"]').closest('dd').previousElementSibling.innerHTML;
+    const note=view.querySelector('.jf-note');
+    if(note)note.textContent=next.querySelector('.jf-note').textContent;
+    for(const el of view.querySelectorAll('.jf-group [data-jf-entry]')){
+      const fresh=next.querySelector('[data-jf-entry="'+el.dataset.jfEntry+'"]');
+      if(fresh)el.closest('dd').previousElementSibling.innerHTML=fresh.closest('dd').previousElementSibling.innerHTML;
+    }
   }
   function syncFinancials(){
     for(const view of document.querySelectorAll('[data-finance-view]'))paint(view);
@@ -298,8 +482,6 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const counts={estimates:data.estimates?.length,materials:data.materialCount,invoices:data.invoiceCount,changes:changes.length,payments:(data.paymentCount||0)+legacyPaid,receipts:(data.paymentCount||0)+legacyPaid};
 
     const checks=(window.GetHubProjectChecks?.(p.id)||[]).map(row=>`<article class="pp-row"><div><strong>${esc(row.milestone||'Expected check')}</strong><small>${esc(row.date||'Date not set')} · ${esc(row.status||'Status not set')}</small></div><strong>${row.amount===''?'Amount not set':D.display(Math.round(Number(row.amount||0)*100))}</strong></article>`).join('');
-    const payments=S.data.payments.filter(x=>x.project_id===p.id);
-    const paymentRows=payments.map(x=>`<article class="pp-row"><div><strong>${D.display(x.amount_cents)}</strong><small>${esc(x.date)} · ${esc(x.kind||'Payment')}</small></div><span>${esc(x.reference||'')}</span></article>`).join('');
 
     const noteId=S.mode==='demo'?'project-notes:'+p.id:p.id;
     const projectNotes=S.data.walkthroughs.find(n=>n.id===noteId&&n.project_id===p.id),earlierNotes=S.data.walkthroughs.filter(n=>n.project_id===p.id&&n.id!==noteId).sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
@@ -322,10 +504,12 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
         ${owner&&p.status!=='archived'?button('Archive project','archiveProject',p.id):''}
       </div></details>`;
     const revealFinance=view==='financials';
+    const summary=financialSummary(p,totals,data,owner,!closed);
     const financials=`<details class="job-finances" ${revealFinance?'open':''}>
-      <summary><span>${glyph('chevron')}Financials</span></summary>
+      <summary><span>${glyph('chevron')}Financials</span><small class="jf-brief">${summary.brief}</small></summary>
+      <div class="job-financials jf-balance"><div class="jf-overview">${summary.overview}</div></div>
       <div class="jf-body">
-        <div data-finance-view="${esc(p.id)}">${financialSummary(p,totals,data,owner,!closed)}</div>
+        <div data-finance-view="${esc(p.id)}">${summary.margin}</div>
       </div>
       <div class="od-job">${desk.schedulePanel(p)}</div>
     </details>`;
@@ -345,7 +529,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       ['materials','Materials',documents('material')],
       ['invoices','Invoices',documents('invoice')],
       ['changes','Change orders',`<div class="pr-change-head"><strong>Approved changes &nbsp; ${D.display(totals.delta)}</strong>${owner?button('＋ Change order','newChange',p.id):''}</div>${ledger.orderCards(changes)}`],
-      ['payments','Payments',documents('payment')+(paymentRows?'<h3>Other recorded payments</h3>'+paymentRows:'')+(checks?'<details class="pr-checks"><summary>Expected checks · forecast only</summary>'+checks+'</details>':'')],
+      ['payments','Payments',documents('payment')+(checks?'<details class="pr-checks"><summary>Expected checks · forecast only</summary>'+checks+'</details>':'')],
       ['receipts','Receipts',documents('receipt')],
       ...(owner?[['report','Report',desk.projectPanel(p)]]:[])
     ];
