@@ -7809,3 +7809,60 @@ body:has(#ops-account) dialog.ops-dialog.quick-project-picker{
   }
   & footer{display:flex;justify-content:flex-end;margin:10px 0 0}
 }
+
+body:has(#ops-account) dialog.ops-dialog.purchase-editor{
+  & form{gap:8px}
+  & .purchase-amount{
+    gap:2px;padding:9px 10px;cursor:text;touch-action:manipulation;
+    & .amount-number{font-size:clamp(34px,9vw,45px)}
+    & input[name=amount]{opacity:1;cursor:text;touch-action:manipulation;user-select:text;-webkit-user-select:text;max-width:calc(100% - 32px)!important}
+    & input[name=amount]::placeholder{color:var(--pr-mid)!important;opacity:.78}
+    & small{font-variant-numeric:tabular-nums!important}
+  }
+  & .purchase-keys{
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:clamp(42px,6.25dvh,54px);gap:6px;
+    & button{
+      display:grid!important;place-items:center;padding:0!important;min-width:0!important;min-height:0!important;
+      height:100%!important;border-radius:11px!important;background:var(--pr-side)!important;border:1px solid var(--pr-line)!important;
+      font:630 22px/1 var(--hub-font)!important;font-variant-numeric:tabular-nums!important;color:var(--font-color)!important;
+      user-select:none;-webkit-user-select:none;transition:transform .08s,filter .08s;
+      &[data-op],&[data-key=Backspace],&[data-key=C]{background:var(--bc-selection)!important;color:var(--pr-strong)!important}
+      &[data-key=C]{color:var(--bc-warn)!important;font-size:18px!important}
+      &[data-key="0"]{grid-column:span 2}
+      &[data-key="="]{grid-row:span 2}
+      &[data-key="="],&[aria-pressed=true]{background:var(--bc-primary)!important;color:var(--bc-on-primary)!important}
+      &:hover{border-color:var(--bc-focus)!important}
+      &:active{filter:brightness(.89);transform:scale(.96)}
+    }
+  }
+  & .purchase-job{
+    display:flex;gap:8px;
+    & button[data-pick]{flex:1;gap:8px;min-height:51px!important;padding:6px 9px!important}
+    & button[data-pick] .purchase-icon{height:34px;width:34px}
+    & button[data-pick] strong{font-size:16px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    & button[data-expense-log]{
+      display:flex!important;align-items:center;justify-content:center;flex:none;
+      border-radius:11px!important;padding:6px 13px!important;font:650 15px/1.2 var(--hub-font)!important;
+      background:var(--bc-selection)!important;color:var(--pr-strong)!important;border:1px solid var(--bc-identity-line)!important;
+      &:is(:hover,:focus-visible){border-color:var(--bc-focus)!important}
+    }
+  }
+  & label.purchase-category{
+    display:flex!important;align-items:center;gap:12px;margin:0!important;min-width:0!important;
+    font:600 14px/1.3 var(--hub-font)!important;color:var(--pr-mid)!important;
+    & select{display:block!important;flex:1;appearance:auto!important;min-width:0!important;width:100%!important;height:44px!important;
+      padding:6px 10px!important;border-radius:10px!important;font:600 16px/1.2 var(--hub-font)!important;
+      border:1px solid var(--pr-line)!important;background:var(--pr-side)!important;color:var(--font-color)!important}
+    & select:has(option[value=Refund]:checked){color:var(--bc-warn)!important}
+  }
+  @media(max-width:380px){
+    & .purchase-job button[data-pick] .purchase-icon{display:none}
+    & .purchase-job button[data-expense-log]{padding-inline:8px!important;font-size:14px!important}
+  }
+  @media(max-height:700px){
+    & form{gap:6px}
+    & .purchase-keys{gap:4px;grid-auto-rows:41px}
+    & .purchase-amount{padding:5px}
+    & footer{margin:0!important}
+  }
+}

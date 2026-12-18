@@ -1059,84 +1059,89 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
   function ringRegister(){
     try{window.HubSounds?.playRegister?.();}catch{/* Audio must never block expense entry. */}
   }
-  // The readout is one money field. Drag the whole dollars or the fractional part.
   function purchaseAmount(form){
     const amount=form.elements.amount,pad=form.querySelector('.purchase-amount');
-    const whole=pad.querySelector('[data-whole]'),frac=pad.querySelector('[data-cents]');
-    const hint=pad.querySelector('small'),prompt=hint.textContent;
-    let drag;
-    function pennies(){
-      if(!amount.value.trim())return 0;
-      try{return HubDocuments.cents(amount.value.replace(/^\./,'0.').replace(/\.$/,''));}
-      catch{return null;}
+    const hint=pad.querySelector('small'),alert=form.querySelector('[role=alert]');
+    const keys=form.querySelector('.purchase-keys');
+    let left=null,op='',waiting=false,finished=false,dispatching=false;
+    const labels={'*':'×','/':'÷','-':'−','+':'+'};
+    const money=n=>(n<0n?'-':'')+String((n<0n?-n:n)/100n)+'.'+String((n<0n?-n:n)%100n).padStart(2,'0');
+    function cents(){
+      const raw=amount.value.trim().replace(/^\$\s*/,'');
+      if(!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)?(?:\.\d{0,2})?$/.test(raw)||!/\d/.test(raw)||raw.length>18)
+        throw Error('Enter dollars and up to two cents digits.');
+      const [a,b='']=raw.replace(/[,-]/g,'').split('.');
+      return (raw.startsWith('-')?-1n:1n)*(BigInt(a||0)*100n+BigInt(b.padEnd(2,'0')));
     }
-    function draw(){
-      const n=pennies();
-      const dollars=n==null?'':Math.floor(n/100).toLocaleString('en-US');
-      whole.textContent=dollars;
-      frac.textContent=n==null?'':'.'+String(n%100).padStart(2,'0');
-      pad.classList.toggle('amount-typing',n==null||(!drag?.moving&&document.activeElement===amount&&amount.value!==''));
-      pad.classList.toggle('amount-long',Math.max(dollars.length+3,amount.value.length)>9);
+    function paint(){
+      hint.textContent=op?money(left)+' '+labels[op]:'Amount in dollars';
+      pad.classList.toggle('amount-long',amount.value.length>9);
+      for(const button of keys.querySelectorAll('[data-op]'))
+        button.setAttribute('aria-pressed',String(button.dataset.key===op));
     }
+    function reset(){left=null;op='';waiting=finished=false;paint();}
+    function write(s){
+      amount.value=s;
+      dispatching=true;
+      try{amount.dispatchEvent(new Event('input',{bubbles:true}));}finally{dispatching=false;}
+      paint();
+    }
+    function divide(a,b){
+      if(b===0n)throw Error('Cannot divide by zero. Enter another number.');
+      const sign=(a<0n)!==(b<0n)?-1n:1n;
+      if(a<0n)a=-a;
+      if(b<0n)b=-b;
+      return sign*((a+b/2n)/b);
+    }
+    function calculate(){
+      if(!op)return;
+      if(waiting)throw Error('Enter the next number or clear the calculation.');
+      const n=cents();
+      const value=op==='+'?left+n:op==='-'?left-n:op==='*'?divide(left*n,100n):divide(left*100n,n);
+      if(value>100000000000n||value< -100000000000n)throw Error('Result exceeds the amount limit.');
+      reset();finished=true;write(money(value));
+    }
+    function press(key){
+      if(amount.disabled)return;
+      alert.textContent=form.querySelector('output').textContent='';
+      try{
+        if(key==='C'){reset();write('');return;}
+        if(key==='Backspace'){
+          if(waiting){const original=money(left);reset();write(original);return;}
+          finished=false;
+          write(amount.value.replace(/,/g,'').slice(0,-1).replace(/^-$/,''));
+          return;
+        }
+        if(key==='='){calculate();return;}
+        if(Object.hasOwn(labels,key)){
+          if(!waiting){calculate();left=cents();}
+          op=key;waiting=true;finished=false;paint();return;
+        }
+        let s=waiting||finished?'':amount.value.replace(/,/g,'');
+        if(key==='.'&&s.includes('.'))return;
+        if(/\.\d\d$/.test(s)||s.length>=13)return;
+        waiting=finished=false;
+        write(key==='.'?(s||'0')+'.':(s+key).replace(/^0+(?=\d)/,''));
+      }catch(e){alert.textContent=e.message;}
+    }
+    keys.onclick=e=>{const button=e.target.closest('[data-key]');if(button)press(button.dataset.key);};
+    form.addEventListener('keydown',e=>{
+      if(e.metaKey||e.altKey||e.ctrlKey||e.isComposing||e.target.matches('select,textarea,input:not([name=amount])'))return;
+      const key=e.key;
+      if(key==='Enter'&&op&&(e.target===amount||keys.contains(e.target))){e.preventDefault();press('=');return;}
+      if(!/^[0-9.+*/=\-]$/.test(key)&&key!=='Backspace'&&key!=='Delete')return;
+      if(e.target===amount&&!waiting&&!finished&&!Object.hasOwn(labels,key)&&key!=='=')return;
+      e.preventDefault();press(key==='Delete'?'C':key);
+    });
     amount.oninput=()=>{
-      if(/^\s*\$/.test(amount.value))amount.value=amount.value.replace(/^\s*\$\s*/,'');
-      draw();
+      if(dispatching)return;
+      amount.value=amount.value.replace(/^\s*\$\s*/,'');
+      waiting=finished=false;paint();
     };
-    amount.onfocus=()=>{draw();amount.select();};
-    amount.onblur=draw;
-    // Start with individual dollars. A longer pull covers hundreds and thousands.
-    function dollars(px){
-      if(px<=40)return Math.floor(px/4);
-      if(px<=64)return 10+5*Math.floor((px-40)/3);
-      if(px<=74)return 50+10*Math.floor((px-64)/2);
-      if(px<=110)return 100+50*Math.floor((px-74)/2);
-      return 1000+100*Math.floor((px-110)/2);
-    }
-    pad.onpointerdown=e=>{
-      if(e.button!==0||!e.isPrimary||amount.disabled)return;
-      const n=pennies(),edge=frac.getBoundingClientRect().left;
-      if(n==null){amount.focus();amount.select();return;}
-      e.preventDefault();
-      drag={id:e.pointerId,start:e.clientY,fine:e.clientX>=edge,base:n,original:amount.value};
-      pad.setPointerCapture(e.pointerId);
-    };
-    pad.onpointermove=e=>{
-      if(!drag||drag.id!==e.pointerId||amount.disabled)return;
-      // Pause mid-pull to fine tune a large amount without lifting the pointer.
-      if(drag.moving&&!drag.fine&&e.timeStamp-drag.time>240){
-        drag.start=drag.last;drag.base=pennies();
-      }
-      drag.last=e.clientY;drag.time=e.timeStamp;
-      const dy=drag.start-e.clientY,dist=Math.abs(dy);
-      if(!drag.moving&&dist<4)return;
-      if(!drag.moving){
-        drag.moving=true;
-        amount.blur();
-        pad.dataset.drag=drag.fine?'cents':'dollars';
-        hint.textContent=drag.fine?'Adjusting cents':'Adjusting dollars';
-      }
-      const change=drag.fine?Math.floor(Math.max(0,dist-2)/2):100*dollars(dist);
-      const n=Math.max(0,Math.min(1e11,drag.base+Math.sign(dy)*change));
-      const next=(n/100).toFixed(2);
-      if(amount.value!==next){
-        amount.value=next;
-        amount.dispatchEvent(new Event('input',{bubbles:true}));
-      }
-    };
-    function finish(e){
-      if(!drag||drag.id!==e.pointerId)return;
-      const {moving,original}=drag;
-      drag=null;delete pad.dataset.drag;hint.textContent=prompt;
-      if(e.type==='pointerup'){
-        if(!moving){amount.focus({preventScroll:true});amount.select();}
-      }else if(moving){
-        amount.value=original;amount.dispatchEvent(new Event('input',{bubbles:true}));
-      }
-      draw();
-    }
-    pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=finish;
-    pad.onclick=e=>e.preventDefault();
-    return draw;
+    amount.onfocus=()=>amount.select();
+    pad.onclick=e=>{if(e.target!==amount)amount.focus({preventScroll:true});};
+    reset();
+    return {reset,calculate};
   }
   function purchaseIcon(name){
     const paths={
@@ -1160,7 +1165,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     };
     return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="${paths[name]||paths.Other}"/></svg>`;
   }
-  // Writes through the same project cost ledger that backs the Expenses report.
+  // Writes through the same project cost ledger that backs the Expense Log.
   function newPurchase(dropped,source){
     if(document.querySelector('dialog.purchase-editor[open]'))return;
     ringRegister();
@@ -1214,19 +1219,22 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         </div>
       </div>
       <div class="purchase-amount">
-        <div class="amount-number">
-          <span aria-hidden="true">$</span><div class="amount-digits">
-            <div class="amount-face" aria-hidden="true"><span data-whole>0</span><span data-cents>.00</span></div>
-            <input type="text" inputmode="decimal" aria-label="Amount in dollars" aria-describedby="purchase-hint" name="amount" placeholder="0.00" required>
-          </div>
+        <small id="purchase-hint" aria-live="polite">Amount in dollars</small>
+        <div class="amount-number"><span aria-hidden="true">$</span>
+          <input type="text" inputmode="none" aria-label="Amount in dollars" aria-describedby="purchase-hint" name="amount" placeholder="0.00" required autocomplete="off">
         </div>
-        <small id="purchase-hint">Drag dollars or cents ↕ · Tap to type</small>
         <output aria-live="polite"></output>
       </div>
+      <div class="purchase-keys" role="group" aria-label="Expense calculator">
+        ${['C','Backspace','/','*','7','8','9','-','4','5','6','+','1','2','3','=','0','.'].map(key=>{
+          const name={C:'Clear',Backspace:'Backspace','/':'Divide','*':'Multiply','-':'Subtract','+':'Add','=':'Equals','.':'Decimal point'}[key];
+          const symbol={Backspace:'⌫','/':'÷','*':'×','-':'−'}[key]||key;
+          return `<button type="button" data-key="${key}" ${name?'aria-label="'+name+'"':''} ${'/*-+'.includes(key)?'data-op':''}>${symbol}</button>`;
+        }).join('')}
+      </div>
       <input type="hidden" name="projectId" value="${esc(chosen?.id||'')}">
-      <input type="hidden" name="category" value="${esc(defaultCat)}">
-      ${choice('project','Project')}
-      ${choice('category','Category')}
+      <div class="purchase-job">${choice('project','Project')}<button type="button" data-expense-log>Expense Log</button></div>
+      <label class="purchase-category">Category<select name="category">${categories.map(c=>`<option value="${esc(c)}" ${c===defaultCat?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
       <div id="purchase-extras" data-extras hidden>
         <label>Date<input aria-label="Purchase date" type="date" name="date" max="${today}" value="${today}" required></label>
         <label>Vendor or description<input name="note" list="purchase-vendors" placeholder="Optional"></label>
@@ -1244,7 +1252,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const $=s=>popup.querySelector(s),form=$('form'),{amount,projectId,date,note,category}=form.elements;
     const error=$('[role=alert]'),result=$('output');
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
-    const draw=purchaseAmount(form);
+    const {reset:draw,calculate}=purchaseAmount(form);
     const extra=$('[data-extras]'),details=$('[data-details]');
     function showDetails(open){
       extra.hidden=!open;
@@ -1253,7 +1261,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     details.onclick=()=>showDetails(extra.hidden);
     form.addEventListener('invalid',e=>{if(extra.contains(e.target))showDetails(true);},true);
     const enteredVendors=new Map();
-    const projectButton=$('[data-pick=project]'),categoryButton=$('[data-pick=category]');
+    const projectButton=$('[data-pick=project]');
     function syncProject(){
       const p=getProject(projectId.value);
       projectButton.querySelector('strong').textContent=p?p.name:'Choose project';
@@ -1262,18 +1270,12 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       const vendors=[...new Set([...(enteredVendors.get(projectId.value)||[]),...existing.reverse()])].slice(0,30);
       $('datalist').innerHTML=vendors.map(v=>`<option value="${esc(v)}"></option>`).join('');
     }
-    function syncCategory(){
-      categoryButton.querySelector('strong').textContent=category.value;
-      categoryButton.querySelector('.purchase-icon').innerHTML=purchaseIcon(category.value);
-      categoryButton.classList.toggle('refund',category.value==='Refund');
-    }
     const picker=$('#purchase-options'),list=$('.purchase-options'),search=$('[data-find-project]');
-    let trigger;
+    let openAfterPick=false;
     function renderChoices(){
-      const isProject=trigger===projectButton;
-      const item=(name,id,icon,caption='',selected=false)=>`<button type="button" data-cost-${isProject?'project':'category'}="${esc(id)}" aria-pressed="${selected}">
+      const item=(name,id,icon,caption='',selected=false)=>`<button type="button" data-cost-project="${esc(id)}" aria-pressed="${selected}">
         ${purchaseIcon(icon)}<span>${esc(name)}${caption?'<small>'+esc(caption)+'</small>':''}</span>${selected?purchaseIcon('tick'):''}</button>`;
-      if(isProject){
+      {
         const query=search.value.trim().toLocaleLowerCase();
         const ids=Array.isArray(last.projects)?last.projects:[];
         const visible=projects.filter(p=>!query||title(p).toLocaleLowerCase().includes(query));
@@ -1281,46 +1283,47 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         const open=visible.filter(isOpen),recent=open.filter(p=>ids.includes(p.id)).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
         list.innerHTML=group('Recent',recent)+group(recent.length?'Other projects':'Projects',open.filter(p=>!ids.includes(p.id)))+
           group('Completed and archived',visible.filter(p=>!isOpen(p)))||'<p>No matching projects</p>';
-      }else list.innerHTML=categories.map(c=>item(c,c,c,'',c===category.value)).join('');
+      }
       list.scrollTop=0;
     }
-    function choose(button){
-      trigger=button;
-      const isProject=button===projectButton;
-      search.hidden=!isProject;search.value='';
-      $('#purchase-choice').textContent=isProject?'Project':'Category';
-      picker.classList.toggle('choose-category',!isProject);
+    function choose(button,log=false){
+      openAfterPick=log;search.value='';
+      $('#purchase-choice').textContent=log?'Choose a project for Expense Log':'Project';
       renderChoices();
       form.hidden=true;picker.hidden=false;popup.scrollTop=0;
       popup.setAttribute('aria-labelledby','purchase-choice');
-      (isProject&&matchMedia('(pointer:fine)').matches?search:$('[data-back]')).focus({preventScroll:true});
+      (matchMedia('(pointer:fine)').matches?search:$('[data-back]')).focus({preventScroll:true});
     }
-    function back(focus=trigger){
+    function back(focus=projectButton){
       picker.hidden=true;form.hidden=false;
       popup.setAttribute('aria-labelledby','purchase-title');
       focus.focus({preventScroll:true});
     }
     projectButton.onclick=()=>choose(projectButton);
-    categoryButton.onclick=()=>choose(categoryButton);
+    function openLog(){
+      if(saving||receipt.busy())return;
+      try{
+        checkScope(owner);
+        if(!isOwner(getProject(projectId.value)))return choose(projectButton,true);
+        if((amount.value||note.value||receipt.hash())&&!confirm('Discard this unsaved purchase and open the Expense Log?'))return;
+        window.OpsWidgets.openProject(projectId.value,'report');
+        popup.close();
+      }catch(err){error.textContent=err.message;}
+    }
+    $('[data-expense-log]').onclick=openLog;
     $('[data-back]').onclick=()=>back();
     search.oninput=renderChoices;
     list.onclick=e=>{
       const b=e.target.closest('button');
       if(!b)return;
-      const isProject=trigger===projectButton;
-      if(isProject){projectId.value=b.dataset.costProject;syncProject();}
-      else {category.value=b.dataset.costCategory;syncCategory();}
-      back(isProject?categoryButton:$('[data-purchase-save]'));
-      (isProject?projectId:category).dispatchEvent(new Event('input',{bubbles:true}));
+      projectId.value=b.dataset.costProject;syncProject();
+      back(openAfterPick?$('[data-expense-log]'):category);
+      projectId.dispatchEvent(new Event('input',{bubbles:true}));
+      if(openAfterPick)openLog();
     };
     picker.onkeydown=e=>{
       if(e.key==='Enter'&&e.target===search){e.preventDefault();list.querySelector('button')?.click();return;}
-      if(trigger===categoryButton&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&/^[a-z]$/i.test(e.key)){
-        const matches=[...list.querySelectorAll('button')].filter(b=>b.dataset.costCategory.toLowerCase().startsWith(e.key.toLowerCase()));
-        if(matches.length){e.preventDefault();matches[(matches.indexOf(e.target)+1)%matches.length].focus();}
-        return;
-      }
-      const columns=trigger===projectButton?1:2;
+      const columns=1;
       const delta={ArrowDown:columns,ArrowUp:-columns,ArrowLeft:-1,ArrowRight:1}[e.key];
       if(!delta||(e.target===search&&/Left|Right/.test(e.key)))return;
       e.preventDefault();
@@ -1329,7 +1332,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       else if(index+delta<0&&!search.hidden)search.focus();
       else buttons[index+delta]?.focus();
     };
-    syncProject();syncCategory();draw();
+    syncProject();draw();
     form.oninput=()=>{error.textContent=result.textContent='';};
     let saving=false;
     const receipt=purchaseReceipts(popup,owner,draw,()=>saving,showDetails);
@@ -1356,6 +1359,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         if(!date.value||date.value>businessDate()){showDetails(true);throw Error('Choose a date through today.');}
         if(!categories.includes(cat))throw Error('Choose a category.');
         if(receipt.hash()&&!note.value.trim()){showDetails(true);throw Error('Enter the vendor from the receipt.');}
+        calculate();
         const value=readAmount({amount:amount.value,category:cat});
         const now=new Date().toISOString();
         const record={id:crypto.randomUUID(),type:'jobCost',created:now,updated:now,projectId:project.id,
@@ -1497,7 +1501,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     }
     const error=[...edits.values()].find(d=>d.error)?.error;
     return `<section class="jr-sheet" data-sheet="${esc(p.id)}" data-owner="${esc(scope())}">
-      <div class="jr-bar"><h3>Expenses</h3>
+      <div class="jr-bar"><h3>Expense Log</h3>
         <div class="od-controls">${button('Scan / upload','scanCosts',p.id)}${button('Fetch','fetchCosts',p.id)}${button('Log labor','logLabor',p.id)}${button('Crew rates','crewSettings')}
           ${rows.length?button('Export CSV','exportCosts',p.id):''}</div></div>
       <div class="jr-scroll"><table aria-label="Project expenses" class="jr-table">
@@ -1682,7 +1686,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       checkScope(key);
       if(!isOwner(getProject(project)))throw Error('Reopen the project as the owner.');
       const row=find(costs(project));
-      if(!row)throw Error('Reopen the expense report and try again.');
+      if(!row)throw Error('Reopen the Expense Log and try again.');
       if(file===undefined&&row.receiptFile instanceof Blob)return showOriginal(row,key);
       if(row.receiptFile)throw Error('This expense already has a receipt.');
       if(tr.hasAttribute('data-dirty'))throw Error('Finish editing this row before adding a receipt.');

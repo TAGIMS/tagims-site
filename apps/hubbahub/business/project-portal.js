@@ -497,7 +497,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const expenses=rows=>entries('Expense entries',rows.map(r=>line([day(r.date),r.employee||r.category,r.note].filter(Boolean).join(' · '),r.amount)));
     const forecast=f?link('forecast','Edit forecast'):'';
     const adjust=key=>link('edit-'+key,'Adjust amount');
-    const report=link('report','Expense sheet');
+    const report=link('report','Expense Log');
     let title,body='',hint='',records='',actions='';
     if(k==='total'){
       title='Project total';
@@ -785,7 +785,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       ['changes','Change orders',`<div class="pr-change-head"><strong>Approved changes &nbsp; ${D.display(totals.delta)}</strong>${owner?button('＋ Change order','newChange',p.id):''}</div>${ledger.orderCards(changes)}`],
       ['payments','Payments',documents('payment')+(checks?'<details class="pr-checks"><summary>Expected checks · forecast only</summary>'+checks+'</details>':'')],
       ['receipts','Receipts',documents('receipt')],
-      ...(owner?[['report','Expenses',desk.projectPanel(p)]]:[])
+      ...(owner?[['report','Expense Log',desk.projectPanel(p)]]:[])
     ];
     const prefix='pp-billing-'+(++projectBillingRenderId);
     const billingHeader=`<nav class="pr-tabs" role="tablist" aria-label="Project billing">${tabs.map(([id,title])=>
