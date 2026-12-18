@@ -19,7 +19,7 @@
     try{
       const uid=OpsStore.user?.id,remote=await OpsStore.syncBusiness(uid,'read',{}),local=await HubSyncRecords.read(uid);
       const costs=records=>Object.entries(records).flatMap(([key,value])=>{
-        const row=typeof value==='string'?JSON.parse(value):JSON.parse(value.content);
+        const row=typeof value==='string'?JSON.parse(value):typeof value.content==='string'?JSON.parse(value.content):value;
         return row?.type==='jobCost'?[{key,revision:value.rev,...row}]:[];
       });
       const report={local:costs(local),cloud:costs(Object.fromEntries(Object.entries(remote).filter(([key])=>key.startsWith('doc:'))))};
