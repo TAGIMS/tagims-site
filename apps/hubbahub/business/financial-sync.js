@@ -11,6 +11,24 @@
   });
   const review=document.createElement('button');review.type='button';review.textContent='Review financial sync';
   host.querySelector('.appearance-actions').append(review);
+  host.append(document.createElement('hub-business-sync'));
+  const billing=document.createElement('button');billing.type='button';billing.textContent='Verify cloud expenses';
+  host.querySelector('.appearance-actions').append(billing);
+  billing.onclick=async()=>{
+    billing.disabled=true;
+    try{
+      const uid=OpsStore.user?.id,remote=await OpsStore.syncBusiness(uid,'read',{}),local=await HubSyncRecords.read(uid);
+      const costs=records=>Object.entries(records).flatMap(([key,value])=>{
+        const row=typeof value==='string'?JSON.parse(value):JSON.parse(value.content);
+        return row?.type==='jobCost'?[{key,revision:value.rev,...row}]:[];
+      });
+      const report={local:costs(local),cloud:costs(Object.fromEntries(Object.entries(remote).filter(([key])=>key.startsWith('doc:'))))};
+      const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Cloud expense verification');
+      const out=document.createElement('textarea');out.readOnly=true;out.setAttribute('aria-label','Local and cloud expense records');out.value=JSON.stringify(report);out.style.cssText='width:70vw;height:65vh';
+      const close=document.createElement('button');close.textContent='Close verification';close.onclick=()=>dialog.close();
+      dialog.append(out,close);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+    }catch(error){say('Expense verification stopped: '+error.message);}finally{billing.disabled=false;}
+  };
   review.onclick=async()=>{
     review.disabled=true;
     try{
