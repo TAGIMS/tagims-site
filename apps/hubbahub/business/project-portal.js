@@ -785,7 +785,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       ['changes','Change orders',`<div class="pr-change-head"><strong>Approved changes &nbsp; ${D.display(totals.delta)}</strong>${owner?button('＋ Change order','newChange',p.id):''}</div>${ledger.orderCards(changes)}`],
       ['payments','Payments',documents('payment')+(checks?'<details class="pr-checks"><summary>Expected checks · forecast only</summary>'+checks+'</details>':'')],
       ['receipts','Receipts',documents('receipt')],
-      ...(owner?[['report','Report',desk.projectPanel(p)]]:[])
+      ...(owner?[['report','Expenses',desk.projectPanel(p)]]:[])
     ];
     const prefix='pp-billing-'+(++projectBillingRenderId);
     const billingHeader=`<nav class="pr-tabs" role="tablist" aria-label="Project billing">${tabs.map(([id,title])=>
@@ -1209,7 +1209,15 @@ class HubProjectAllocations extends HTMLElement {
       this.walls[i].setAttribute('d',rim);
       const face=this.paths[i];
       face.setAttribute('d',arc);
-      face.firstElementChild.textContent=name+' · '+amount;
+            const employees=new Map();
+      if(i===0)for(const row of window.HubJobTotals?.(this.dataset.job)?.costs||[]){
+        if(row.deleted||row.category!=='Labor'||!Number.isSafeInteger(row.amount))continue;
+        const employee=(row.employee||row.note?.match(/^(.+?) — Cash App — /)?.[1]||'').trim();
+        if(employee)employees.set(employee,(employees.get(employee)||0)+row.amount);
+      }
+      face.firstElementChild.textContent=i===0
+        ?[...employees].map(([employee,value])=>employee+' · '+money(value)).join('\n')
+        :name+' · '+amount;
       face.setAttribute('aria-label',face.firstElementChild.textContent);
       if(share){
         // Test the text's corners inside the wedge. Narrow slices use a
