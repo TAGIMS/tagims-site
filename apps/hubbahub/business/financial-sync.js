@@ -4,6 +4,25 @@
   host.innerHTML='<summary>Financial sync</summary><div class="appearance-actions"><button type="button" data-finance-connect>Save finances to my login</button><button type="button" data-finance-load>Load saved finances</button></div><p role="status" data-finance-status></p>';
   document.querySelector('.layout-section>.accordion-content').append(host);
   const say=s=>host.querySelector('[data-finance-status]').textContent=s;
+  document.addEventListener('DOMContentLoaded',()=>{
+    if(!host.isConnected)document.querySelector('.layout-section>.accordion-content')?.append(host);
+  });
+  const review=document.createElement('button');review.type='button';review.textContent='Review financial sync';
+  host.querySelector('.appearance-actions').append(review);
+  review.onclick=async()=>{
+    review.disabled=true;
+    try{
+      const local=copy(),cached=guard?.raw,cloud=await OpsStore.loadFinancials();
+      if(!guard||guard.raw!==cached||!safe.same(local,FD.data))throw Error('Records changed. Review again.');
+      const archive={at:new Date().toISOString(),owner,local,cached:cached?JSON.parse(cached):null,cloud};
+      safe.put('hub-financial-review:'+owner+':'+Date.now(),archive);
+      const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Financial sync review');
+      const output=document.createElement('textarea');output.setAttribute('aria-label','Protected financial copies');output.readOnly=true;
+      output.value=JSON.stringify(archive,null,2);output.style.cssText='width:70vw;height:65vh';
+      const close=document.createElement('button');close.textContent='Close review';close.onclick=()=>dialog.close();
+      dialog.append(output,close);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+    }catch(error){say('Review stopped: '+error.message);}finally{review.disabled=false;}
+  };
   let owner=null,revision=null,enabled=false,loading=false,busy=false,dirty=false,timer,epoch=0;
   const copy=()=>JSON.parse(JSON.stringify(FD.data));
   const cacheKey=id=>'hub-financial-account:'+id;
