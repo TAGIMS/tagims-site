@@ -1513,7 +1513,7 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
         ${figure(t.remaining<0?'Credit':'Balance',t.remaining==null?null:Math.abs(t.remaining))}
       </span>`:'';
       const destinations=[['estimates','Estimates'],['materials','Materials'],['invoices','Invoices'],['changes','Change orders'],['payments','Payments'],['receipts','Receipts']];
-      if(S.mode==='demo'||p.owner_id===S.user?.id)destinations.push(['report','Report']);
+      if(S.mode==='demo'||p.owner_id===S.user?.id)destinations.push(['report','Expense Log']);
       return `<article class="bc-job client-bill" data-project-context-id="${pid}" tabindex="-1" aria-label="${esc(p.name)}">
         <button type="button" class="client-project-top project-blueprint" data-action="portalTool" data-id="overview:${pid}" aria-label="Open project ${esc(p.name)}">
           ${toteDrawing}
