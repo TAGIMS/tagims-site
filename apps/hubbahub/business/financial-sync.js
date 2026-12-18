@@ -4,6 +4,8 @@
   host.innerHTML='<summary>Financial sync</summary><div class="appearance-actions"><button type="button" data-finance-connect>Save finances to my login</button><button type="button" data-finance-load>Load saved finances</button></div><p role="status" data-finance-status></p>';
   document.querySelector('.layout-section>.accordion-content').append(host);
   const say=s=>host.querySelector('[data-finance-status]').textContent=s;
+  const maintainControls=new MutationObserver(()=>{if(!host.isConnected)document.querySelector('.layout-section>.accordion-content')?.append(host);});
+  maintainControls.observe(document.body,{childList:true,subtree:true});
   document.addEventListener('DOMContentLoaded',()=>{
     if(!host.isConnected)document.querySelector('.layout-section>.accordion-content')?.append(host);
   });
