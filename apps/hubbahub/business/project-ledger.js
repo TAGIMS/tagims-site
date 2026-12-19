@@ -47,6 +47,10 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
     const hasEdits=matchingDays||Number.isFinite(m.total)||Number.isFinite(m.received)||Object.keys(m.inline||{}).length>0;
     t.useManual=m.source?m.source==='manual':hasEdits;
     t.manual=t.useManual?{...m.inline}:{};
+    // A remaining-cost edit must not reactivate dormant payment or price edits.
+    if(!t.useManual)for(const k of ['labor','materials']){
+      if(m.costEdits?.[k]&&Number.isSafeInteger(m.inline?.[k]))t.manual[k]=m.inline[k];
+    }
     if(t.useManual&&Number.isFinite(m.total))t.total=m.total+t.delta-(m.deltaAtEntry??t.delta);
     if(t.useManual&&Number.isFinite(m.received)){
       const ready=window.HubOutstanding?.()!=null;
@@ -148,6 +152,58 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
     }
     return planned;
   }
+  // A split is a display preference. It never becomes a forecast check, an
+  // invoice target or a manual figure. Apply later collections in display order.
+  function dueView(id,t){
+    const saved=figures()[id]?.dueSplit;
+    const due=t.remaining;
+    if(!Number.isSafeInteger(due)||due<=0||window.HubOutstanding?.()==null)return {parts:[]};
+    const lines=saved?.parts;
+    const collected=t.received-saved?.received;
+    const matched=saved?.matched!=null&&Number.isFinite(t.manual.received)?
+      (window.HubJobTotals?.(id)?.matchedManual||0)-saved.matched:0;
+    if(saved?.total===t.total&&collected>=0&&collected===t.auto.received-saved.recorded-matched&&
+       Array.isArray(lines)&&lines.every(r=>typeof r?.label==='string'&&Number.isSafeInteger(r.amount)&&r.amount>0)&&
+       lines.reduce((sum,r)=>sum+r.amount,0)===due+collected){
+      let paid=collected;
+      const parts=lines.map(({label,amount,date})=>{
+        const applied=Math.min(paid,amount);
+        paid-=applied;
+        return {label,amount:amount-applied,date:date===''||validDate(date)?date:undefined};
+      }).filter(r=>r.amount>0);
+      return {parts,custom:true};
+    }
+    return {parts:[]};
+  }
+  function scheduleSnapshot(id){
+    const p=S.data.projects.find(p=>p.id===id);
+    if(!p||!(S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id))throw Error('Reopen this project.');
+    if(window.HubOutstanding?.()==null)throw Error('Wait for billing details to load.');
+    const saved=figures()[id]?.dueSplit,t=totals(id),checks=projectChecks(id,t);
+    const matched=window.HubJobTotals?.(id)?.matchedManual||0;
+    const signature=JSON.stringify([figuresKey(),id,t.total,t.received,t.auto.received,matched,saved,
+      checks.map(c=>[c.key,c.proof,c.label,c.date,c.open,c.state])]);
+    return {t,checks,signature,matched,split:dueView(id,t)};
+  }
+  // Save only the display preference. Never update check status, dates on
+  // billing records, or the manual adjustments used to derive project totals.
+  function saveSchedule(id,parts,signature){
+    const current=scheduleSnapshot(id),{t,matched}=current;
+    if(signature!==current.signature||!Number.isSafeInteger(t.remaining)||t.remaining<=0)
+      throw Error('Payments changed. Reopen the schedule to see the current balance.');
+    const key=figuresKey(),all=JSON.parse(localStorage.getItem(key)||'{}');
+    const m=all[id]??={};
+    if(parts===null)delete m.dueSplit;
+    else{
+      if(!Array.isArray(parts)||!parts.length||parts.some(r=>typeof r?.label!=='string'||!r.label.trim()||
+         !Number.isSafeInteger(r.amount)||r.amount<=0||!(r.date===''||validDate(r.date)))||
+         parts.reduce((sum,r)=>sum+r.amount,0)!==t.remaining)
+        throw Error('Enter a name and positive amount for each payment. The total must match the balance.');
+      m.dueSplit={total:t.total,received:t.received,recorded:t.auto.received,matched,
+        parts:parts.map(({label,amount,date})=>({label:label.trim(),amount,date}))};
+    }
+    localStorage.setItem(key,JSON.stringify(all));
+  }
   function updateCheck(id,check,field,value){
     const key=figuresKey(),p=S.data.projects.find(p=>p.id===id);
     if(!p||!(S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id))throw Error('Reopen this project.');
@@ -187,10 +243,15 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
     if(key==='source'){
       if(!['project','manual'].includes(value))throw Error('Choose a source.');
       m.source=value;
+      delete m.costEdits;
     }else{
       if(!editable.has(key)||value!=null&&(!Number.isSafeInteger(value)||value<0||value>(key==='days'?3650:99999999999)))
         throw Error('Check this value.');
-      if(value!=null)m.source='manual';
+      if(m.source==='project'&&(key==='labor'||key==='materials')){
+        m.costEdits={...m.costEdits};
+        if(value==null)delete m.costEdits[key];else m.costEdits[key]=true;
+        if(!Object.keys(m.costEdits).length)delete m.costEdits;
+      }else if(value!=null)m.source='manual';
       if(key==='total'){
         if(value==null){delete m.total;delete m.deltaAtEntry;}
         else {m.total=value;m.deltaAtEntry=t.delta;}
@@ -292,7 +353,7 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
           put(inv);
         });
         window.OpsWidgets.openProject(p.id,'invoices');
-      },'Issue invoice');
+      },'Generate Invoice');
   }
   function orderCards(list){
     return list.slice().sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).map(c=>{
@@ -375,5 +436,5 @@ window.OpsProjectLedger=({S,D,esc,button,input,area,options,dialog,status})=>{
   const cancel=()=>{document.querySelectorAll('.ops-drop-target').forEach(e=>e.classList.remove('ops-drop-target'));dragging=null;};
   document.addEventListener('pointermove',e=>{if(!dragging||e.pointerId!==dragging.pointer)return;e.preventDefault();e.stopPropagation();const row=document.elementFromPoint(e.clientX,e.clientY)?.closest('.ops-project-slot-row[data-queue-project]');document.querySelectorAll('.ops-drop-target').forEach(e=>e.classList.remove('ops-drop-target'));dragging.to=row?.closest('.ops-root')===dragging.root?row.dataset.queueProject:null;if(dragging.to)row.classList.add('ops-drop-target');let scroll=dragging.root.querySelector('.jd-list')||dragging.root;while(scroll.parentElement&&getComputedStyle(scroll).overflowY==='visible')scroll=scroll.parentElement;const box=scroll.getBoundingClientRect();if(e.clientY>box.bottom-40)scroll.scrollTop+=18;if(e.clientY<box.top+40)scroll.scrollTop-=18;},{capture:true,passive:false});
   document.addEventListener('pointerup',e=>{if(!dragging||e.pointerId!==dragging.pointer)return;e.preventDefault();e.stopPropagation();const d=dragging;cancel();if(d.to)move(d.id,0,d.to);},true);document.addEventListener('pointercancel',cancel);document.addEventListener('keydown',e=>{if(e.key==='Escape')cancel();});
-  return {projectChecks,updateCheck,setSchedule,savePlan,ordered,metrics,saveFigure,timeline,details,render,renderPayments,totals,orderCards,actions:{budget:edit,payment,newChange,billChange,approveChange:id=>decide(id,'approved'),closeChange:id=>decide(id,'closed')}};
+  return {projectChecks,dueView,scheduleSnapshot,saveSchedule,updateCheck,setSchedule,savePlan,ordered,metrics,saveFigure,timeline,details,render,renderPayments,totals,orderCards,actions:{budget:edit,payment,newChange,billChange,approveChange:id=>decide(id,'approved'),closeChange:id=>decide(id,'closed')}};
 };

@@ -21,7 +21,7 @@
 
 /* Owner workspace. A visit is an existing timeline item so crew with project
    access can see the plan. Rates and job costs never go into the field plan. */
-window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refresh,ledger,jobInfo,businessDate,dueLabel,clientIsLead,clientIsActive,revealClient,phoneDisplay,attachDivider,renderPanel,disposePanel,syncFinancials})=>{
+window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refresh,ledger,jobInfo,businessDate,dueLabel,clientIsLead,clientIsActive,revealClient,phoneDisplay,matchesClient,attachDivider,renderPanel,disposePanel,syncFinancials})=>{
   const getProject=id=>S.data.projects.find(p=>p.id===id);
   const customer=p=>S.data.clients.find(c=>c.id===p?.client_id);
   const isOpen=p=>p&&!['complete','completed','archived'].includes(p.status);
@@ -54,6 +54,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         if(typeof afterSave==='function')setTimeout(()=>{if(scope()===key)afterSave();},0);
       },'Save crew');
     if(afterSave)el.querySelector('p').textContent='Add your two employees and day rates before logging labor. Rates stay in this browser. Owner pay is excluded.';
+    return el;
   }
   const parseDay=day=>new Date(day+'T12:00:00');
   function offset(day,n){
@@ -111,14 +112,19 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     }catch{return [];}
   }
   const openMeeting=id=>appointments().find(r=>r.clientId===id&&r.status==='open');
-  const meetingName=r=>S.data.clients.find(c=>c.id===r.clientId)?.name||'Lead';
+  function meetingName(r){
+    const name=S.data.clients.find(c=>c.id===r.clientId)?.name||'Lead';
+    const job=r.projectId&&getProject(r.projectId);
+    return job&&job.client_id===r.clientId?name+' · '+job.name:name;
+  }
   const meetingTime=r=>r.start?time(r.start)+' – '+time(r.end):'Daily';
   const meetingText=r=>format(r.due_date)+' · '+meetingTime(r);
   const conflictWithWalk=(f,except)=>appointments().find(a=>a.id!==except&&a.status==='open'&&a.due_date===f.date&&a.start<f.end&&a.end>f.start);
   function saveWalk(owner,prior,next){
     checkScope(owner);
     if(!S.data.clients.some(c=>c.id===next.clientId))throw Error('Lead unavailable.');
-    const rows=readMeetings(),current=rows.find(r=>r.clientId===next.clientId&&r.status==='open');
+    const rows=readMeetings(),current=rows.find(r=>r.status==='open'&&r.clientId===next.clientId&&
+      (prior?r.id===prior.id:next.projectId?r.projectId===next.projectId:!r.projectId));
     if(current?.id!==prior?.id||current?.revision!==prior?.revision)throw Error('This booking changed. Please reopen it.');
     const record={...next,revision:crypto.randomUUID()};
     if(current)rows[rows.indexOf(current)]=record;else rows.push(record);
@@ -126,11 +132,46 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     if(next.status==='open')for(const el of document.querySelectorAll('[data-ops-type=opsToday]'))el._workDay=next.due_date;
     refresh();
   }
-  function finishWalk(id,cancel=false){
-    const old=openMeeting(id),key=scope();
+  // Calendar entries are identified by booking, since a client can have several jobs.
+  const meetingById=id=>appointments().find(r=>r.id===id&&r.status==='open');
+  function bookProjectWalk(key,project,date){
+    checkScope(key);
+    if(!date||!isOwner(project))return;
+    const clientId=project.client_id;
+    const rows=readMeetings().filter(r=>r.clientId===clientId&&r.status==='open');
+    // Keep the time and ID of a visit already booked on the lead card.
+    const prior=rows.find(r=>r.projectId===project.id)||
+      rows.find(r=>!r.projectId&&r.due_date===date);
+    const entry=prior||{id:crypto.randomUUID(),clientId,daily:true,status:'open'};
+    revealCalendar('walk');
+    saveWalk(key,prior,{...entry,projectId:project.id,due_date:date});
+  }
+  async function updateBooking(key,old,next){
+    saveWalk(key,old,next);
+    const c=S.data.clients.find(c=>c.id===next.clientId);
+    if(next.status==='done'&&c&&clientIsLead(c)){
+      const dates=contactDates();
+      if(!dates[c.id]){
+        dates[c.id]=businessDate();
+        try{localStorage.setItem(contactKey(),JSON.stringify(dates));}
+        catch{setTimeout(()=>status('Walkthrough complete. Mark the lead contacted manually.',true),0);}
+      }
+    }
+    const job=next.projectId&&getProject(next.projectId);
+    if(!isOwner(job)||job.client_id!==next.clientId||job.next_action!=='Walkthrough scheduled'||
+       job.next_action_due!==old?.due_date||(next.status==='open'&&next.due_date===old.due_date))return;
+    const action=next.status==='open'?'Walkthrough scheduled':next.status==='done'?'Walkthrough completed':'Schedule walkthrough';
+    try{
+      await S.save('projects',{...job,next_action:action,next_action_due:next.status==='open'?next.due_date:null});
+    }catch{
+      setTimeout(()=>status('Calendar saved. Check the walkthrough date on the project.',true),0);
+    }
+  }
+  function finishWalk(id,cancel=false,bookingId){
+    const old=bookingId?meetingById(bookingId):openMeeting(id),key=scope();
     if(!old)throw Error('Walkthrough unavailable.');
     dialog(cancel?'Cancel walkthrough?':'Complete walkthrough?',`<p>${esc(meetingName(old))} · ${esc(meetingText(old))}</p>`,
-      ()=>saveWalk(key,old,{...old,status:cancel?'canceled':'done'}),cancel?'Cancel appointment':'Mark done');
+      ()=>updateBooking(key,old,{...old,status:cancel?'canceled':'done'}),cancel?'Cancel appointment':'Mark done');
   }
   // Owner-only appointments live alongside this account's local walkthroughs.
   const eventKey=()=>'tagims:operator-events:v1:'+scope();
@@ -211,31 +252,37 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
   function nextCheck(checks){
     return checks.reduce((next,c)=>c.open>0&&(!next||c.date&&(!next.date||c.date<next.date))?c:next,null);
   }
-  function nextCheckButton(p,checks){
+  function displayedNext(checks,split){
+    const automatic=nextCheck(checks),part=split.parts[0];
+    return part?{...part,date:part.date??automatic?.date??''}:automatic;
+  }
+  function nextCheckButton(p,checks,t=ledger.totals(p.id)){
     if(!isOwner(p))return '';
-    const c=nextCheck(checks);
+    const c=displayedNext(checks,ledger.dueView(p.id,t));
     if(!c)return '';
     const today=businessDate(),day=c.date,wait=checkWait(day,today);
     const month=day?format(day,{month:'short'}):'';
     const when=day?format(day,{weekday:'long',month:'short',day:'numeric',year:'numeric'}):'Date not set';
-    const detail=esc(c.label+' · '+D.display(c.open)+' · '+when);
+    const detail=esc(c.label+' · '+when);
     return `<button type="button" class="job-finish job-next-check" data-action="pickNextCheck" data-id="${esc(p.id)}"
-      title="${detail}" aria-label="Next check for ${esc(p.name)} · ${detail} · ${wait}" ${day&&day<today?'data-late':''}>
+      title="${detail}" aria-label="Request next check for ${esc(p.name)}, set expected date · ${detail} · ${wait}" ${day&&day<today?'data-late':''}>
       <span class="job-days" aria-hidden="true">${day?`<b>${month}</b><em>${Number(day.slice(-2))}</em><span class="job-weekday">${format(day,{weekday:'short'})}</span>`:'–'}</span>
-      <span>Next check<small>${wait}</small></span></button>`;
+      <span class="job-check-caption"><span>Request</span> Next Check<small>${wait}</small></span></button>`;
   }
   function pickNextCheck(id){
     const p=getProject(id),key=scope();
     if(!isOwner(p))throw Error('Reopen this project.');
-    const before=nextCheck(ledger.projectChecks(id));
+    const {checks,split,signature}=ledger.scheduleSnapshot(id);
+    const before=displayedNext(checks,split);
     if(!before)throw Error('There are no outstanding checks.');
-    projectDatePicker('Expected check date',before.label+' · '+D.display(before.open),before.date,
+    projectDatePicker('Expected check date',before.label,before.date,
       today=>d=>checkWait(d,today),day=>{
         checkScope(key);
-        const c=nextCheck(ledger.projectChecks(id));
-        if(!isOwner(getProject(id))||!c||c.key!==before.key||c.date!==before.date||c.open!==before.open||c.proof!==before.proof)
+        if(split.custom){
+          ledger.saveSchedule(id,split.parts.map((r,i)=>({...r,date:i?r.date??'':day})),signature);
+        }else if(ledger.scheduleSnapshot(id).signature!==signature){
           throw Error('The payment schedule changed. Reopen the calendar.');
-        ledger.updateCheck(id,c,'date',day);
+        }else ledger.updateCheck(id,before,'date',day);
         document.dispatchEvent(new CustomEvent('ops-check-date'));
       });
   }
@@ -534,16 +581,19 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       ${button('Edit','editEvent',v.id)}</div></article>`;
   }
   window.addEventListener('storage',e=>{if(e.key===eventKey()||e.key==='tagims:project-figures:v1:'+S.mode+':'+(S.user?.id||'demo'))refresh();else if(e.key===calendarKey())updateOverviews();});
-  function scheduleLead(id,suggested,startAt){
-    const key=scope(),c=S.data.clients.find(c=>c.id===id),old=openMeeting(id);
+  function scheduleLead(id,suggested,startAt,bookingId){
+    const key=scope(),c=S.data.clients.find(c=>c.id===id),old=bookingId?meetingById(bookingId):openMeeting(id);
+    if(bookingId&&(!old||old.clientId!==id))throw Error('Reopen this appointment.');
+    const job=old?.projectId&&getProject(old.projectId);
+    const address=(job?.client_id===id&&job.address)||c?.address;
     if(!c||(!old&&!clientIsLead(c)&&S.data.projects.some(p=>p.client_id===id)))throw Error('Reopen this client.');
     const date=suggested||old?.due_date||businessDate();
     const form=dialog(old?'Edit walkthrough':'Schedule walkthrough',
-      `<p class="walk-person"><strong>${esc(c.name)}</strong>${c.address?'<br>'+esc(c.address.replace(/\s*\n\s*/g,', ')):''}</p>`+
+      `<p class="walk-person"><strong>${esc(old?meetingName(old):c.name)}</strong>${address?'<br>'+esc(address.replace(/\s*\n\s*/g,', ')):''}</p>`+
       input('date','Date',date,'date',true)+
       appointmentClock(old,startAt)+
       (old?'<div class="walk-manage"><button type="button" data-walk-done>Mark done</button><button type="button" data-walk-cancel>Cancel appointment</button></div>':''),
-      f=>{
+      async f=>{
         checkScope(key);
         const hours=appointmentHours(f);
         if(f.date<businessDate()&&f.date!==old?.due_date)throw Error('Choose today or a later date.');
@@ -552,13 +602,15 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         if(overlap)throw Error('Walkthrough with '+meetingName(overlap)+' at '+meetingTime(overlap)+'. Choose another time.');
         const visit=visits().find(v=>v.status!=='done'&&v.due_date===f.date&&v.start<f.end&&v.end>f.start&&v.people.includes('Owner'));
         if(visit)throw Error('You have a visit at '+getProject(visit.project_id).name+' from '+time(visit.start)+' to '+time(visit.end)+'.');
-        revealCalendar('walk');saveWalk(key,old,{id:old?.id||crypto.randomUUID(),clientId:id,due_date:f.date,...hours,status:'open'});
+        revealCalendar('walk');
+        await updateBooking(key,old,{id:old?.id||crypto.randomUUID(),clientId:id,due_date:f.date,
+          ...(old?.projectId?{projectId:old.projectId}:{}),...hours,status:'open'});
         status('Walkthrough saved to Schedule.');
       },old?'Save changes':'Schedule');
     bindClock(form.querySelector('form'));
     if(old){
-      form.querySelector('[data-walk-done]').onclick=()=>{form.close();finishWalk(id);};
-      form.querySelector('[data-walk-cancel]').onclick=()=>{form.close();finishWalk(id,true);};
+      form.querySelector('[data-walk-done]').onclick=()=>{form.close();finishWalk(id,false,old.id);};
+      form.querySelector('[data-walk-cancel]').onclick=()=>{form.close();finishWalk(id,true,old.id);};
     }
   }
   function meetingCard(r){
@@ -746,7 +798,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       if(row.deleted||row.category==='Refund'||!Number.isSafeInteger(row.amount))continue;
       const key=Object.hasOwn(groups,row.category)?groups[row.category]:'overhead';
       spent[key]+=row.amount;
-      if(key==='labor'&&row.date===today)laborToday.push(row);
+      if(key==='labor'&&row.date===today&&personKey(row.employee)!=='owner')laborToday.push(row);
     }
     const list=job.materialBudget??null;
     const budget={...plan,materials:plan.materials??list,disposal:plan.trips===0?0:
@@ -902,6 +954,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const manualHint=note.placeholder;
     let controller,reader,stream,url='',hash='',prior,details,sequence=0,state='idle';
     const busy=()=>state==='camera'||state==='reading';
+    const canAttach=()=>!form.closest('[hidden]')&&!saving();
     const blocked=()=>busy()||state==='duplicate';
     const active=token=>sequence===token&&popup.open&&!lifetime.signal.aborted;
     function update(next,text=''){
@@ -939,7 +992,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     }
     const resetMessage=()=>{$('output').textContent=$('[role=alert]').textContent='';};
     function syncReview(){
-      if(!details)return;
+      if(!details||details.attachOnly)return;
       const missing=[];
       if(!amount.value.trim())missing.push('amount');
       if(!date.value||date.value>businessDate())missing.push('date');
@@ -952,20 +1005,28 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       if(status.textContent!==message)update(hints.length?'check':'ready',message);
     }
     form.addEventListener('input',syncReview,{signal:lifetime.signal});
-    async function scan(file){
-      if(!file||form.hidden||saving()||state==='reading')return;
+    async function scan(file,attachOnly=false){
+      if(!file||!canAttach()||state==='reading')return;
       const token=++sequence;
       stopCamera();resetMessage();
       update('reading','Reading receipt\u2026');
       try{
         checkScope(owner);
         if(!window.HubExpenseImport?.createReceiptReader)throw Error('Refresh the Hub to load receipt scanning.');
-        if(!reader){
+        if(!attachOnly&&!reader){
           controller=new AbortController();
           reader=HubExpenseImport.createReceiptReader(controller.signal);
         }
         if(file.size&&file.size<=25*1024*1024&&file.type.startsWith('image/')){
           url=URL.createObjectURL(file);thumbnail.firstElementChild.src=url;thumbnail.hidden=false;
+        }
+        if(attachOnly){
+          const original=await HubExpenseImport.receiptOriginal(file);
+          if(!active(token))return;
+          checkScope(owner);
+          hash=original.receiptHash;details={original,attachOnly:true};
+          update('ready',original.receiptName);
+          return;
         }
         const parsed=await reader(file);
         if(!active(token))return;
@@ -1020,7 +1081,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     $('[data-upload-receipt]').onclick=()=>upload.click();
     for(const input of [native,upload])input.onchange=()=>{
       const file=input.files?.[0];input.value='';
-      if(state==='idle')scan(file);
+      if(state==='idle')scan(file,input===upload&&popup.hasAttribute('data-fixed-project'));
     };
     remove.onclick=()=>{if(!saving())clear();};
     thumbnail.onclick=()=>{
@@ -1035,113 +1096,108 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const listeners={signal:lifetime.signal};
     popup.addEventListener('paste',e=>{
       const file=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'));
-      if(file&&state==='idle'&&!saving()){e.preventDefault();scan(file);}
+      if(file&&canAttach()&&state==='idle'){e.preventDefault();scan(file);}
     },listeners);
     popup.addEventListener('dragover',e=>{
       if(!e.dataTransfer.types.includes('Files'))return;
       e.preventDefault();e.stopPropagation();
-      if(!form.hidden&&state==='idle'&&!saving()){popup.classList.add('receipt-over');e.dataTransfer.dropEffect='copy';}
+      if(canAttach()&&state==='idle'){popup.classList.add('receipt-over');e.dataTransfer.dropEffect='copy';}
     },listeners);
     popup.addEventListener('dragleave',e=>{if(!popup.contains(e.relatedTarget))popup.classList.remove('receipt-over');},listeners);
     popup.addEventListener('drop',e=>{
       popup.classList.remove('receipt-over');
       if(!e.dataTransfer.files.length)return;
       e.preventDefault();e.stopPropagation();
-      if(form.hidden||state!=='idle'||saving())return;
+      if(!canAttach()||state!=='idle')return;
       if(e.dataTransfer.files.length!==1)return fail('Drop one receipt here, or use Scan / upload in project expenses for a batch.');
       scan(e.dataTransfer.files[0]);
     },listeners);
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='camera')clear();},listeners);
     function dispose(){sequence++;lifetime.abort();controller?.abort();stopCamera();release();}
     window.addEventListener('pagehide',()=>{dispose();popup.close();},listeners);
-    return {hash:()=>hash,original:()=>details?.original,scan,busy,blocked,clear,dispose};
+    return {hash:()=>hash,original:()=>details?.original,attached:()=>!!details?.attachOnly,scan,busy,blocked,clear,dispose};
   }
   function ringRegister(){
     try{window.HubSounds?.playRegister?.();}catch{/* Audio must never block expense entry. */}
   }
+  // The readout is one money field. Drag the whole dollars or the fractional part.
   function purchaseAmount(form){
     const amount=form.elements.amount,pad=form.querySelector('.purchase-amount');
-    const hint=pad.querySelector('small'),alert=form.querySelector('[role=alert]');
-    const keys=form.querySelector('.purchase-keys');
-    let left=null,op='',waiting=false,finished=false,dispatching=false;
-    const labels={'*':'×','/':'÷','-':'−','+':'+'};
-    const money=n=>(n<0n?'-':'')+String((n<0n?-n:n)/100n)+'.'+String((n<0n?-n:n)%100n).padStart(2,'0');
-    function cents(){
-      const raw=amount.value.trim().replace(/^\$\s*/,'');
-      if(!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)?(?:\.\d{0,2})?$/.test(raw)||!/\d/.test(raw)||raw.length>18)
-        throw Error('Enter dollars and up to two cents digits.');
-      const [a,b='']=raw.replace(/[,-]/g,'').split('.');
-      return (raw.startsWith('-')?-1n:1n)*(BigInt(a||0)*100n+BigInt(b.padEnd(2,'0')));
+    const whole=pad.querySelector('[data-whole]'),frac=pad.querySelector('[data-cents]');
+    const hint=pad.querySelector('small'),prompt=hint.textContent;
+    let drag;
+    function pennies(){
+      if(!amount.value.trim())return 0;
+      try{return HubDocuments.cents(amount.value.replace(/^\./,'0.').replace(/\.$/,''));}
+      catch{return null;}
     }
-    function paint(){
-      hint.textContent=op?money(left)+' '+labels[op]:'Amount in dollars';
-      pad.classList.toggle('amount-long',amount.value.length>9);
-      for(const button of keys.querySelectorAll('[data-op]'))
-        button.setAttribute('aria-pressed',String(button.dataset.key===op));
+    function draw(){
+      const n=pennies();
+      const dollars=n==null?'':Math.floor(n/100).toLocaleString('en-US');
+      whole.textContent=dollars;
+      frac.textContent=n==null?'':'.'+String(n%100).padStart(2,'0');
+      pad.classList.toggle('amount-typing',n==null||(!drag?.moving&&document.activeElement===amount&&amount.value!==''));
+      pad.classList.toggle('amount-long',Math.max(dollars.length+3,amount.value.length)>9);
     }
-    function reset(){left=null;op='';waiting=finished=false;paint();}
-    function write(s){
-      amount.value=s;
-      dispatching=true;
-      try{amount.dispatchEvent(new Event('input',{bubbles:true}));}finally{dispatching=false;}
-      paint();
-    }
-    function divide(a,b){
-      if(b===0n)throw Error('Cannot divide by zero. Enter another number.');
-      const sign=(a<0n)!==(b<0n)?-1n:1n;
-      if(a<0n)a=-a;
-      if(b<0n)b=-b;
-      return sign*((a+b/2n)/b);
-    }
-    function calculate(){
-      if(!op)return;
-      if(waiting)throw Error('Enter the next number or clear the calculation.');
-      const n=cents();
-      const value=op==='+'?left+n:op==='-'?left-n:op==='*'?divide(left*n,100n):divide(left*100n,n);
-      if(value>100000000000n||value< -100000000000n)throw Error('Result exceeds the amount limit.');
-      reset();finished=true;write(money(value));
-    }
-    function press(key){
-      if(amount.disabled)return;
-      alert.textContent=form.querySelector('output').textContent='';
-      try{
-        if(key==='C'){reset();write('');return;}
-        if(key==='Backspace'){
-          if(waiting){const original=money(left);reset();write(original);return;}
-          finished=false;
-          write(amount.value.replace(/,/g,'').slice(0,-1).replace(/^-$/,''));
-          return;
-        }
-        if(key==='='){calculate();return;}
-        if(Object.hasOwn(labels,key)){
-          if(!waiting){calculate();left=cents();}
-          op=key;waiting=true;finished=false;paint();return;
-        }
-        let s=waiting||finished?'':amount.value.replace(/,/g,'');
-        if(key==='.'&&s.includes('.'))return;
-        if(/\.\d\d$/.test(s)||s.length>=13)return;
-        waiting=finished=false;
-        write(key==='.'?(s||'0')+'.':(s+key).replace(/^0+(?=\d)/,''));
-      }catch(e){alert.textContent=e.message;}
-    }
-    keys.onclick=e=>{const button=e.target.closest('[data-key]');if(button)press(button.dataset.key);};
-    form.addEventListener('keydown',e=>{
-      if(e.metaKey||e.altKey||e.ctrlKey||e.isComposing||e.target.matches('select,textarea,input:not([name=amount])'))return;
-      const key=e.key;
-      if(key==='Enter'&&op&&(e.target===amount||keys.contains(e.target))){e.preventDefault();press('=');return;}
-      if(!/^[0-9.+*/=\-]$/.test(key)&&key!=='Backspace'&&key!=='Delete')return;
-      if(e.target===amount&&!waiting&&!finished&&!Object.hasOwn(labels,key)&&key!=='=')return;
-      e.preventDefault();press(key==='Delete'?'C':key);
-    });
     amount.oninput=()=>{
-      if(dispatching)return;
-      amount.value=amount.value.replace(/^\s*\$\s*/,'');
-      waiting=finished=false;paint();
+      if(/^\s*\$/.test(amount.value))amount.value=amount.value.replace(/^\s*\$\s*/,'');
+      draw();
     };
-    amount.onfocus=()=>amount.select();
-    pad.onclick=e=>{if(e.target!==amount)amount.focus({preventScroll:true});};
-    reset();
-    return {reset,calculate};
+    amount.onfocus=()=>{draw();amount.select();};
+    amount.onblur=draw;
+    // Start with individual dollars. A longer pull covers hundreds and thousands.
+    function dollars(px){
+      if(px<=40)return Math.floor(px/4);
+      if(px<=64)return 10+5*Math.floor((px-40)/3);
+      if(px<=74)return 50+10*Math.floor((px-64)/2);
+      if(px<=110)return 100+50*Math.floor((px-74)/2);
+      return 1000+100*Math.floor((px-110)/2);
+    }
+    pad.onpointerdown=e=>{
+      if(e.button!==0||!e.isPrimary||amount.disabled)return;
+      const n=pennies(),edge=frac.getBoundingClientRect().left;
+      if(n==null){amount.focus();amount.select();return;}
+      e.preventDefault();
+      drag={id:e.pointerId,start:e.clientY,fine:e.clientX>=edge,base:n,original:amount.value};
+      pad.setPointerCapture(e.pointerId);
+    };
+    pad.onpointermove=e=>{
+      if(!drag||drag.id!==e.pointerId||amount.disabled)return;
+      // Pause mid-pull to fine tune a large amount without lifting the pointer.
+      if(drag.moving&&!drag.fine&&e.timeStamp-drag.time>240){
+        drag.start=drag.last;drag.base=pennies();
+      }
+      drag.last=e.clientY;drag.time=e.timeStamp;
+      const dy=drag.start-e.clientY,dist=Math.abs(dy);
+      if(!drag.moving&&dist<4)return;
+      if(!drag.moving){
+        drag.moving=true;
+        amount.blur();
+        pad.dataset.drag=drag.fine?'cents':'dollars';
+        hint.textContent=drag.fine?'Adjusting cents':'Adjusting dollars';
+      }
+      const change=drag.fine?Math.floor(Math.max(0,dist-2)/2):100*dollars(dist);
+      const n=Math.max(0,Math.min(1e11,drag.base+Math.sign(dy)*change));
+      const next=(n/100).toFixed(2);
+      if(amount.value!==next){
+        amount.value=next;
+        amount.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    };
+    function finish(e){
+      if(!drag||drag.id!==e.pointerId)return;
+      const {moving,original}=drag;
+      drag=null;delete pad.dataset.drag;hint.textContent=prompt;
+      if(e.type==='pointerup'){
+        if(!moving){amount.focus({preventScroll:true});amount.select();}
+      }else if(moving){
+        amount.value=original;amount.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      draw();
+    }
+    pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=finish;
+    pad.onclick=e=>e.preventDefault();
+    return draw;
   }
   function purchaseIcon(name){
     const paths={
@@ -1165,7 +1221,67 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     };
     return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"><path d="${paths[name]||paths.Other}"/></svg>`;
   }
-  // Writes through the same project cost ledger that backs the Expense Log.
+  // Preserve full roster names on the ledger for per-person timesheet matching.
+  function registerPayees(id){
+    const names=[];
+    const add=name=>{
+      const key=personKey(name);
+      if(!key||/^(?:owner|employee \d+|crew \d+)$/.test(key)||key===personKey(S.businessFirstName))return;
+      if(!names.some(n=>personKey(n)===key))names.push(name.trim());
+    };
+    crew().forEach(m=>add(m.name));
+    if(names.length<2&&typeof FD!=='undefined'){
+      for(const m of FD.data.employees)if(m.payrollOn??m.on)add(m.name);
+    }
+    if(names.length<2&&id){
+      for(const wage of window.HubTime?.projectWages(id)?.rows||[])add(wage.name);
+      for(const r of costs(id).slice().reverse()){
+        if(names.length>=2)break;
+        if(!r.deleted&&r.category==='Labor')add(r.employee);
+      }
+    }
+    const short=n=>n.trim().split(/\s+/)[0];
+    return names.map(name=>[name,names.filter(n=>short(n)===short(name)).length>1?name:short(name)]).concat([['Owner','Myself']]);
+  }
+  const registerTabs={expenses:'Expenses',payments:'Payments',invoices:'Invoices',receipts:'Receipts'};
+  const registerTypes={Labor:'Log Payroll',Materials:'Log Materials',Other:'Log Other Expense'};
+  // The register follows the last active job viewed, independent of expense history.
+  const registerViewFallback=new Map();
+  function registerViews(owner){
+    if(registerViewFallback.has(owner))return registerViewFallback.get(owner);
+    try{
+      const ids=JSON.parse(localStorage.getItem('hub:register-views:'+owner));
+      if(Array.isArray(ids))return ids;
+    }catch{}
+    return [];
+  }
+  function rememberRegisterView(root,id){
+    const p=getProject(id);
+    if(!isOwner(p)||p.status!=='active')return;
+    const owner=scope(),panel=root.querySelector('.pp-root');
+    // The phone directory can render a hidden project before a user opens it.
+    requestAnimationFrame(()=>{
+      if(!panel?.isConnected||!panel.getClientRects().length||scope()!==owner)return;
+      const previous=registerViews(owner);
+      if(previous[0]===id)return;
+      const active=new Set(S.data.projects.filter(job=>isOwner(job)&&job.status==='active').map(job=>job.id));
+      if(!active.has(id))return;
+      const ids=[id,...previous.filter(key=>key!==id&&active.has(key))];
+      try{
+        localStorage.setItem('hub:register-views:'+owner,JSON.stringify(ids));
+        registerViewFallback.delete(owner);
+      }catch{registerViewFallback.set(owner,ids);}
+    });
+  }
+  function registerDefault(owner,projects,recent){
+    const active=projects.filter(p=>p.status==='active');
+    if(!active.length)return recent[0]||(projects.length===1&&isOpen(projects[0])?projects[0]:null);
+    if(active.length===1)return active[0];
+    const byId=new Map(active.map(p=>[p.id,p]));
+    const viewed=registerViews(owner).find(id=>byId.has(id));
+    return byId.get(viewed)||ledger.ordered().find(p=>byId.has(p.id))||active[0];
+  }
+  // Both register icons use one form. Only the expense form submits job costs.
   function newPurchase(dropped,source){
     if(document.querySelector('dialog.purchase-editor[open]'))return;
     ringRegister();
@@ -1175,7 +1291,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const popup=document.createElement('dialog');
     popup.className='ops-dialog purchase-editor';popup.setAttribute('aria-labelledby','purchase-title');
     if(!projects.length){
-      popup.innerHTML='<h2 id="purchase-title">New purchase</h2><p>Create your first project to start logging purchases.</p><footer><button type="button" data-close>Cancel</button>'+button('New Project','newProject')+'</footer>';
+      popup.innerHTML='<h2 id="purchase-title">Cash register</h2><p>Create a project to start logging transactions.</p><footer><button type="button" data-close>Cancel</button>'+button('New Project','newProject')+'</footer>';
       popup.onclick=e=>{if(e.target.closest('button'))popup.close();};
       popup.onclose=()=>popup.remove();document.body.append(popup);popup.showModal();return;
     }
@@ -1185,26 +1301,34 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const contextId=source?.closest('[data-project-context-id]')?.dataset.projectContextId;
     const project=contextId&&projects.find(p=>p.id===contextId);
     if(contextId&&!project)return status('Reopen the project to log this purchase.',true);
-    const chosen=project||recent[0]||(projects.length===1?projects[0]:null);
+    const chosen=project||registerDefault(owner,projects,recent);
     const defaultCat=categories.includes(last.category)&&last.category!=='Refund'?last.category:'Materials';
+    popup.toggleAttribute('data-fixed-project',!!project);
     const names=new Map(S.data.clients.map(c=>[c.id,c.name]));
     const title=p=>[p.name,names.get(p.client_id)].filter(Boolean).join(' \u00b7 ');
     const today=businessDate();
-    const choice=(key,label)=>`<button type="button" data-pick="${key}" aria-controls="purchase-options">
-      <span class="purchase-icon">${purchaseIcon(key)}</span><span class="purchase-value"><small>${label}</small><strong></strong></span>${purchaseIcon('next')}</button>`;
-    popup.innerHTML=`<form autocomplete="off">
-      <header><h2 id="purchase-title">New purchase</h2>
+    popup.innerHTML=`<div class="register-main">
+      <header><h2 id="purchase-title">Cash register</h2>
         <div class="receipt-tools">
           <button type="button" data-scan-receipt aria-label="Scan receipt" title="Scan receipt">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>
           </button>
-          <button type="button" data-upload-receipt aria-label="Upload photo" title="Choose a receipt or drop it here">
+          <button type="button" data-upload-receipt aria-label="Upload receipt" title="Choose a receipt photo or PDF">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>
           </button>
         </div>
-        <button type="button" data-details title="Date and vendor" aria-label="Date and vendor" aria-expanded="false" aria-controls="purchase-extras">${purchaseIcon('details')}</button>
+        <button type="button" data-details title="Vendor or description" aria-label="Vendor or description" aria-expanded="false" aria-controls="purchase-extras">${purchaseIcon('details')}</button>
         <button type="button" aria-label="Close" data-close>&times;</button>
       </header>
+      <button type="button" data-pick="project" aria-controls="purchase-options" ${project?'disabled':''}>
+        ${purchaseIcon('project')}<span class="purchase-value"><strong></strong><small></small></span>${project?'':purchaseIcon('next')}
+      </button>
+      <div class="register-tabs" role="tablist" aria-label="Cash register">
+        ${Object.entries(registerTabs).map(([key,label])=>`<button type="button" role="tab" id="register-${key}" aria-controls="register-panel-${key}" data-register-tab="${key}">${label}</button>`).join('')}
+      </div>
+      <form autocomplete="off" role="tabpanel" id="register-panel-expenses" aria-labelledby="register-expenses">
+      <input type="hidden" name="projectId" value="${esc(chosen?.id||'')}">
+      <input type="hidden" name="category" value="${esc(defaultCat)}">
       <div class="purchase-scan" data-state="idle">
         <input type="file" accept="image/*" capture="environment" data-receipt-camera hidden>
         <input type="file" accept="image/*,application/pdf" data-receipt-file hidden>
@@ -1218,32 +1342,36 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
           <button type="button" data-remove-receipt>Remove</button>
         </div>
       </div>
+      <label class="register-date">Date<input aria-label="Expense date" type="date" name="date" max="${today}" value="${today}" required></label>
       <div class="purchase-amount">
-        <small id="purchase-hint" aria-live="polite">Amount in dollars</small>
-        <div class="amount-number"><span aria-hidden="true">$</span>
-          <input type="text" inputmode="none" aria-label="Amount in dollars" aria-describedby="purchase-hint" name="amount" placeholder="0.00" required autocomplete="off">
+        <div class="amount-number">
+          <span aria-hidden="true">$</span><div class="amount-digits">
+            <div class="amount-face" aria-hidden="true"><span data-whole>0</span><span data-cents>.00</span></div>
+            <input type="text" inputmode="decimal" aria-label="Amount in dollars" aria-describedby="purchase-hint" name="amount" placeholder="0.00" required>
+          </div>
         </div>
+        <small id="purchase-hint">Drag dollars or cents ↕ · Tap to type</small>
         <output aria-live="polite"></output>
       </div>
-      <div class="purchase-keys" role="group" aria-label="Expense calculator">
-        ${['C','Backspace','/','*','7','8','9','-','4','5','6','+','1','2','3','=','0','.'].map(key=>{
-          const name={C:'Clear',Backspace:'Backspace','/':'Divide','*':'Multiply','-':'Subtract','+':'Add','=':'Equals','.':'Decimal point'}[key];
-          const symbol={Backspace:'⌫','/':'÷','*':'×','-':'−'}[key]||key;
-          return `<button type="button" data-key="${key}" ${name?'aria-label="'+name+'"':''} ${'/*-+'.includes(key)?'data-op':''}>${symbol}</button>`;
-        }).join('')}
-      </div>
-      <input type="hidden" name="projectId" value="${esc(chosen?.id||'')}">
-      <div class="purchase-job">${choice('project','Project')}<button type="button" data-expense-log>Expense Log</button></div>
-      <label class="purchase-category">Category<select name="category">${categories.map(c=>`<option value="${esc(c)}" ${c===defaultCat?'selected':''}>${esc(c)}</option>`).join('')}</select></label>
       <div id="purchase-extras" data-extras hidden>
-        <label>Date<input aria-label="Purchase date" type="date" name="date" max="${today}" value="${today}" required></label>
-        <label>Vendor or description<input name="note" list="purchase-vendors" placeholder="Optional"></label>
+        <label><input name="note" aria-label="Vendor or description" maxlength="300" list="purchase-vendors" placeholder="Vendor or description (optional)"></label>
         <datalist id="purchase-vendors"></datalist>
       </div>
+      <div class="register-types" role="group" aria-label="Expense category">
+        ${Object.entries(registerTypes).map(([key,label])=>`<button type="button" data-entry-category="${key}">
+          ${purchaseIcon(key)}<span>${label}</span>${purchaseIcon('tick')}</button>
+          ${key==='Labor'?'<div class="register-people" role="group" aria-label="Pay to" hidden></div>':''}`).join('')}
+      </div>
+      <label class="register-other" hidden>Category<select name="other">
+        ${['Other',...categories.filter(c=>!Object.hasOwn(registerTypes,c))].map(k=>`<option value="${k}">${esc(expenseLabel(k))}</option>`).join('')}
+      </select></label>
       <div role="alert"></div>
-      <footer><button type="submit" data-purchase-save>Save</button>
+      <footer><button type="submit" data-purchase-save>Save expense</button>
         <button type="submit" data-purchase-more title="Save and add another (Ctrl + Enter)">Save &amp; next</button></footer>
-    </form>
+      </form>
+      ${Object.keys(registerTabs).slice(1).map(key=>`<section role="tabpanel" id="register-panel-${key}" aria-labelledby="register-${key}" hidden></section>`).join('')}
+      <button type="button" data-register-manage></button>
+    </div>
     <section id="purchase-options" hidden aria-labelledby="purchase-choice">
       <header><button type="button" data-back aria-label="Back">${purchaseIcon('back')}</button><h2 id="purchase-choice"></h2></header>
       <input type="search" data-find-project autocomplete="off" placeholder="Find a project or client" aria-label="Find a project or client">
@@ -1252,79 +1380,141 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     const $=s=>popup.querySelector(s),form=$('form'),{amount,projectId,date,note,category}=form.elements;
     const error=$('[role=alert]'),result=$('output');
     const motion=matchMedia('(prefers-reduced-motion: reduce)');
-    const {reset:draw,calculate}=purchaseAmount(form);
+    const draw=purchaseAmount(form);
     const extra=$('[data-extras]'),details=$('[data-details]');
     function showDetails(open){
       extra.hidden=!open;
       details.setAttribute('aria-expanded',String(open));
     }
     details.onclick=()=>showDetails(extra.hidden);
+    showDetails(true);
     form.addEventListener('invalid',e=>{if(extra.contains(e.target))showDetails(true);},true);
     const enteredVendors=new Map();
-    const projectButton=$('[data-pick=project]');
+    const projectButton=$('[data-pick=project]'),people=$('.register-people'),other=form.elements.other;
+    const main=$('.register-main'),manage=$('[data-register-manage]'),tabs=[...popup.querySelectorAll('[data-register-tab]')];
+    const types=[...form.querySelectorAll('[data-entry-category]')];
+    let active='expenses',payees=[],employee='',saving=false;
+    function resetPerson(){
+      employee='';
+      payees=registerPayees(projectId.value);
+      people.innerHTML=payees.map(([,label],i)=>`<button type="button" data-payee="${i}" aria-pressed="false">${esc(label)}</button>`).join('')+
+        (payees.length<3?'<button type="button" data-add-crew>Set up crew</button>':'');
+    }
+    people.onclick=e=>{
+      const b=e.target.closest('button');if(!b)return;
+      if(b.hasAttribute('data-add-crew')){settings()?.addEventListener('close',resetPerson,{once:true});return;}
+      employee=payees[Number(b.dataset.payee)][0];
+      for(const el of people.querySelectorAll('[data-payee]'))el.setAttribute('aria-pressed',String(el===b));
+      error.textContent=result.textContent='';
+    };
     function syncProject(){
       const p=getProject(projectId.value);
       projectButton.querySelector('strong').textContent=p?p.name:'Choose project';
       projectButton.title=p?title(p):'Choose project';
+      projectButton.querySelector('small').textContent=p?names.get(p.client_id)||'':'';
+      resetPerson();
       const existing=costs(projectId.value).filter(c=>!c.deleted&&c.note&&c.note!==c.category).map(c=>c.note);
       const vendors=[...new Set([...(enteredVendors.get(projectId.value)||[]),...existing.reverse()])].slice(0,30);
       $('datalist').innerHTML=vendors.map(v=>`<option value="${esc(v)}"></option>`).join('');
     }
+    function syncCategory(){
+      const group=Object.hasOwn(registerTypes,category.value)?category.value:'Other';
+      for(const b of types)b.setAttribute('aria-pressed',String(b.dataset.entryCategory===group));
+      people.hidden=group!=='Labor';
+      other.parentElement.hidden=group!=='Other';
+      other.value=group==='Other'?category.value:'Other';
+    }
+    function setCategory(key){
+      if(category.value==='Labor'&&key!=='Labor')resetPerson();
+      category.value=key;syncCategory();
+      category.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    for(const b of types)b.onclick=()=>setCategory(b.dataset.entryCategory==='Other'?other.value:b.dataset.entryCategory);
+    other.onchange=()=>setCategory(other.value);
     const picker=$('#purchase-options'),list=$('.purchase-options'),search=$('[data-find-project]');
-    let openAfterPick=false;
+    function renderTab(key){
+      active=key;
+      for(const tab of tabs){
+        const selected=tab.dataset.registerTab===key;
+        tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+        const panel=$('#'+tab.getAttribute('aria-controls'));
+        panel.hidden=!selected;
+        if(panel===form)continue;
+        panel.replaceChildren();
+        if(!selected)continue;
+        if(!isOwner(getProject(projectId.value))){
+          panel.innerHTML='<button type="button" data-choose-project>Choose project</button>';
+          panel.firstElementChild.onclick=choose;
+          continue;
+        }
+        const docs=document.createElement('hub-job-docs');
+        docs.dataset.job=projectId.value;docs.dataset.kind=key.slice(0,-1);
+        docs.setAttribute('data-register','');
+        panel.append(docs);
+      }
+      main.dataset.tab=key;
+      manage.hidden=!projectId.value;
+      manage.textContent=(key==='expenses'?'Expense Log':'Manage '+registerTabs[key])+'  ↗';
+      popup.scrollTop=0;
+    }
+    for(const tab of tabs){
+      tab.onclick=()=>{
+        if(saving||receipt.busy()||scope()!==owner)return;
+        renderTab(tab.dataset.registerTab);
+        if(active!=='expenses'&&!projectId.value)choose();
+      };
+      tab.onkeydown=e=>{
+        const i=tabs.indexOf(tab);
+        const next={ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length,Home:0,End:tabs.length-1}[e.key];
+        if(next==null)return;
+        e.preventDefault();tabs[next].focus();tabs[next].click();
+      };
+    }
+    function leave(){
+      if(saving||receipt.busy()||scope()!==owner||!isOwner(getProject(projectId.value)))return false;
+      if((amount.value||note.value.trim()||receipt.hash()||employee)&&!confirm('Discard this unfinished expense and open project billing?'))return false;
+      popup.close();return true;
+    }
+    manage.onclick=()=>{if(leave())OpsWidgets.openProject(projectId.value,active==='expenses'?'report':active);};
+    // Draft editing uses the full invoice editor. All other billing actions stay in the register.
+    main.addEventListener('click',e=>{
+      if(e.target.closest('[data-bill="draft"]')&&!leave())e.stopPropagation();
+    },true);
     function renderChoices(){
       const item=(name,id,icon,caption='',selected=false)=>`<button type="button" data-cost-project="${esc(id)}" aria-pressed="${selected}">
         ${purchaseIcon(icon)}<span>${esc(name)}${caption?'<small>'+esc(caption)+'</small>':''}</span>${selected?purchaseIcon('tick'):''}</button>`;
-      {
-        const query=search.value.trim().toLocaleLowerCase();
-        const ids=Array.isArray(last.projects)?last.projects:[];
-        const visible=projects.filter(p=>!query||title(p).toLocaleLowerCase().includes(query));
-        const group=(heading,rows)=>rows.length?`<h3>${heading}</h3>`+rows.map(p=>item(p.name,p.id,'project',names.get(p.client_id),p.id===projectId.value)).join(''):'';
-        const open=visible.filter(isOpen),recent=open.filter(p=>ids.includes(p.id)).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
-        list.innerHTML=group('Recent',recent)+group(recent.length?'Other projects':'Projects',open.filter(p=>!ids.includes(p.id)))+
-          group('Completed and archived',visible.filter(p=>!isOpen(p)))||'<p>No matching projects</p>';
-      }
+      const query=search.value.trim().toLocaleLowerCase();
+      const ids=Array.isArray(last.projects)?last.projects:[];
+      const visible=projects.filter(p=>!query||title(p).toLocaleLowerCase().includes(query));
+      const group=(heading,rows)=>rows.length?`<h3>${heading}</h3>`+rows.map(p=>item(p.name,p.id,'project',names.get(p.client_id),p.id===projectId.value)).join(''):'';
+      const open=visible.filter(isOpen),recent=open.filter(p=>ids.includes(p.id)).sort((a,b)=>ids.indexOf(a.id)-ids.indexOf(b.id));
+      list.innerHTML=group('Recent',recent)+group(recent.length?'Other projects':'Projects',open.filter(p=>!ids.includes(p.id)))+
+        group('Completed and archived',visible.filter(p=>!isOpen(p)))||'<p>No matching projects</p>';
       list.scrollTop=0;
     }
-    function choose(button,log=false){
-      openAfterPick=log;search.value='';
-      $('#purchase-choice').textContent=log?'Choose a project for Expense Log':'Project';
-      renderChoices();
-      form.hidden=true;picker.hidden=false;popup.scrollTop=0;
+    function choose(){
+      search.value='';$('#purchase-choice').textContent='Project';
+      renderChoices();main.hidden=true;picker.hidden=false;popup.scrollTop=0;
       popup.setAttribute('aria-labelledby','purchase-choice');
       (matchMedia('(pointer:fine)').matches?search:$('[data-back]')).focus({preventScroll:true});
     }
-    function back(focus=projectButton){
-      picker.hidden=true;form.hidden=false;
-      popup.setAttribute('aria-labelledby','purchase-title');
-      focus.focus({preventScroll:true});
+    function back(){
+      picker.hidden=true;main.hidden=false;popup.setAttribute('aria-labelledby','purchase-title');
+      projectButton.focus({preventScroll:true});
     }
-    projectButton.onclick=()=>choose(projectButton);
-    function openLog(){
-      if(saving||receipt.busy())return;
-      try{
-        checkScope(owner);
-        if(!isOwner(getProject(projectId.value)))return choose(projectButton,true);
-        if((amount.value||note.value||receipt.hash())&&!confirm('Discard this unsaved purchase and open the Expense Log?'))return;
-        window.OpsWidgets.openProject(projectId.value,'report');
-        popup.close();
-      }catch(err){error.textContent=err.message;}
-    }
-    $('[data-expense-log]').onclick=openLog;
-    $('[data-back]').onclick=()=>back();
+    projectButton.onclick=choose;
+    $('[data-back]').onclick=back;
     search.oninput=renderChoices;
     list.onclick=e=>{
-      const b=e.target.closest('button');
-      if(!b)return;
-      projectId.value=b.dataset.costProject;syncProject();
-      back(openAfterPick?$('[data-expense-log]'):category);
+      const b=e.target.closest('[data-cost-project]');
+      if(!b||scope()!==owner||!isOwner(getProject(b.dataset.costProject)))return;
+      if(projectId.value!==b.dataset.costProject){projectId.value=b.dataset.costProject;syncProject();}
+      back();renderTab(active);
       projectId.dispatchEvent(new Event('input',{bubbles:true}));
-      if(openAfterPick)openLog();
     };
     picker.onkeydown=e=>{
       if(e.key==='Enter'&&e.target===search){e.preventDefault();list.querySelector('button')?.click();return;}
-      const columns=1;
-      const delta={ArrowDown:columns,ArrowUp:-columns,ArrowLeft:-1,ArrowRight:1}[e.key];
+      const delta={ArrowDown:1,ArrowUp:-1,ArrowLeft:-1,ArrowRight:1}[e.key];
       if(!delta||(e.target===search&&/Left|Right/.test(e.key)))return;
       e.preventDefault();
       const buttons=[...list.querySelectorAll('button')],index=buttons.indexOf(e.target);
@@ -1332,43 +1522,74 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       else if(index+delta<0&&!search.hidden)search.focus();
       else buttons[index+delta]?.focus();
     };
-    syncProject();draw();
+    colorSpending(popup);syncProject();syncCategory();renderTab('expenses');draw();
     form.oninput=()=>{error.textContent=result.textContent='';};
-    let saving=false;
     const receipt=purchaseReceipts(popup,owner,draw,()=>saving,showDetails);
-    form.querySelector('[data-close]').onclick=()=>popup.close();
+    $('[data-close]').onclick=()=>{if(!saving)popup.close();};
     popup.oncancel=e=>{
       if(!picker.hidden){e.preventDefault();back();return;}
       if(saving||receipt.busy()){e.preventDefault();if(!saving)receipt.clear();}
     };
-    popup.onclose=()=>{receipt.dispose();popup.remove();};
+    function updateRegister(){
+      if(scope()!==owner||projectId.value&&!isOwner(getProject(projectId.value)))return popup.close();
+      main.querySelector('hub-job-docs')?.draw();
+    }
+    // Keep the tabs steady when the content changes, and inputs above the phone keyboard.
+    const viewport=window.visualViewport;
+    function fitRegister(){
+      if(!viewport)return;
+      popup.style.setProperty('--register-height',viewport.height+'px');
+      popup.style.setProperty('--register-top',viewport.offsetTop+'px');
+      if(popup.contains(document.activeElement)&&document.activeElement.matches('input,select'))
+        document.activeElement.scrollIntoView({block:'nearest'});
+    }
+    fitRegister();
+    viewport?.addEventListener('resize',fitRegister);
+    viewport?.addEventListener('scroll',fitRegister);
+    function updatePeople(){
+      if(!employee&&payees.length<3&&scope()===owner)resetPerson();
+    }
+    window.addEventListener('hub-project-wages',updatePeople);
+    const stop=S.on(updateRegister);
+    window.addEventListener('hub-project-billing-totals',updateRegister);
+    popup.onclose=()=>{
+      viewport?.removeEventListener('resize',fitRegister);
+      viewport?.removeEventListener('scroll',fitRegister);
+      window.removeEventListener('hub-project-wages',updatePeople);
+      window.removeEventListener('hub-project-billing-totals',updateRegister);
+      if(typeof stop==='function')stop();
+      receipt.dispose();popup.remove();
+    };
     form.onkeydown=e=>{
       if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
         e.preventDefault();if(!saving&&!receipt.blocked())form.requestSubmit(form.querySelector('[data-purchase-more]'));
       }
     };
     form.onsubmit=async e=>{
-      e.preventDefault();if(saving||receipt.blocked())return;
+      e.preventDefault();if(saving||receipt.blocked()||form.hidden||main.hidden)return;
       const more=e.submitter?.hasAttribute('data-purchase-more');
       const controls=[...form.querySelectorAll('button,input,select')];
       const project=getProject(projectId.value),cat=category.value;
       result.textContent=error.textContent='';
       try{
         checkScope(owner);
-        if(!isOwner(project)){choose(projectButton);return;}
-        if(!date.value||date.value>businessDate()){showDetails(true);throw Error('Choose a date through today.');}
+        if(!isOwner(project)){if(contextId)throw Error('Reopen the project.');choose();return;}
+        if(window.HubOutstanding?.()==null)throw Error('Reopen the project before saving.');
+        if(cat==='Labor'&&!employee)throw Error('Choose who was paid.');
+        if(!date.value||date.value>businessDate())throw Error('Choose a date through today.');
         if(!categories.includes(cat))throw Error('Choose a category.');
-        if(receipt.hash()&&!note.value.trim()){showDetails(true);throw Error('Enter the vendor from the receipt.');}
-        calculate();
+        if(receipt.hash()&&!receipt.attached()&&!note.value.trim()){showDetails(true);throw Error('Enter the vendor from the receipt.');}
         const value=readAmount({amount:amount.value,category:cat});
         const now=new Date().toISOString();
         const record={id:crypto.randomUUID(),type:'jobCost',created:now,updated:now,projectId:project.id,
           date:date.value,category:cat,note:note.value.trim()||cat,amount:value};
-        if(receipt.hash())Object.assign(record,receipt.original(),{receiptSource:'Photo'});
+        if(cat==='Labor')record.employee=employee;
+        if(receipt.hash())Object.assign(record,receipt.original(),{receiptSource:receipt.attached()?'Upload':'Photo'});
         saving=true;controls.forEach(c=>c.disabled=true);
+        main.inert=true;
         await HubDocuments.mutate(owner,(rows,put)=>{
           checkScope(owner);
-          if(!isOwner(getProject(project.id)))throw Error('Choose a current project.');
+          if(!popup.open||!isOwner(getProject(project.id)))throw Error('Choose a current project.');
           if(record.receiptHash&&rows.some(r=>r.type==='jobCost'&&!r.deleted&&r.receiptHash===record.receiptHash))
             throw Error('This receipt was already saved. Remove the photo to start a new purchase.');
           put(record);
@@ -1377,17 +1598,19 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
         const ids=[project.id,...(Array.isArray(last.projects)?last.projects:[])];
         last={projects:[...new Set(ids)].slice(0,3),category:cat};
         try{localStorage.setItem(prefs,JSON.stringify(last));}catch{}
-        const message=D.display(value)+' saved to '+project.name+' \u00b7 '+cat;
+        if(contextId)ringRegister();
+        const label=cat==='Labor'?(employee==='Owner'?'My pay':payees.find(([name])=>name===employee)[1]+' pay'):expenseLabel(cat);
+        const message=D.display(value)+' saved to '+project.name+' \u00b7 '+label;
         if(!more){popup.close();status(message);return;}
         if(receipt.hash())receipt.clear();
-        date.value=businessDate();showDetails(false);
+        date.value=record.date;
         if(record.note!==cat)enteredVendors.set(project.id,[record.note,...(enteredVendors.get(project.id)||[])].slice(0,30));
         amount.value='';note.value='';draw();syncProject();
         result.textContent=message;
         if(!motion.matches)result.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:180});
       }catch(err){error.textContent=err?.name==='QuotaExceededError'?'Storage is full. The expense and receipt were not saved.':err?.message||'Purchase could not be saved. Try again.';}
       finally{
-        saving=false;controls.forEach(c=>c.disabled=false);
+        saving=false;main.inert=false;controls.forEach(c=>c.disabled=false);
         if(more&&popup.open&&!error.textContent)amount.focus({preventScroll:true});
       }
     };
@@ -1467,58 +1690,186 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       line('Total less logged',centsLabel(left),left<0)+
       line('Margin on logged costs',margin==null?'—':margin.toFixed(1)+'%',left<0);
   }
-  function receiptControl(row){
+  function receiptControl(row,showLabel=false){
     if(!row)return '';
     const hasFile=row.receiptFile instanceof Blob;
     const title=hasFile?'View original receipt':'Attach a receipt or drop it on this row';
     const icon=hasFile?'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2z M9 9h6 M9 13h4':
       'M19 11 10 20a5 5 0 0 1-7-7L13 3a4 4 0 0 1 6 6L9 19a2.4 2.4 0 0 1-3-3l9-9';
     return `<button type="button" ${hasFile?'data-open-receipt':'data-attach-receipt'} title="${title}" aria-label="${title}">
-      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${icon}"/></svg></button>`;
+      ${showLabel?(hasFile?'View receipt':'Attach receipt'):`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${icon}"/></svg>`}</button>`;
   }
-  function costPanel(p){
-    if(!isOwner(p))return '';
-    if(!window.HubOutstanding?.())return '<p>Expenses unavailable. Check browser storage and reload.</p>';
-    const rows=costs(p.id).slice().sort((a,b)=>String(a.created||a.date).localeCompare(String(b.created||b.date)));
-    const edits=sheetDrafts(p.id);
-    const blanks=Array.from({length:10},(_,n)=>n?'new-'+n:'new')
-      .filter((key,n)=>n<Math.max(3,10-rows.length)||edits.has(key));
-    function line(r,slot){
-      const id=r?.id||slot,d=edits.get(id);
-      const date=d?.date??r?.date??businessDate(),category=d?.category??r?.category??'Materials';
-      const timed=r?.category==='Labor'&&r?.units;
-      const note=timed?[r.employee+' · '+r.units+' day',r.note].filter(Boolean).join(' · '):d?.note??r?.note??'';
-      const amount=d?.amount??(r?D.display(r.amount):'');
-      const disabled=timed?'disabled':'';
-      return `<tr data-cost-row="${esc(id)}" ${r?'':'data-blank'} data-version="${esc(d?.version??r?.updated??r?.created??'')}" ${timed?'data-labor title="Logged crew time. Remove and log again to change hours."':''} ${d?'data-dirty':''}>
-        <td><input aria-label="Date" type="date" name="date" value="${esc(date)}" max="${businessDate()}" ${disabled}></td>
-        <td><select aria-label="Category" name="category" ${disabled}>${categories.map(k=>`<option ${category===k?'selected':''}>${k}</option>`).join('')}</select></td>
-        <td><div class="cost-vendor">${receiptControl(r)}<input aria-label="Description" name="note" type="text" maxlength="300" placeholder="${r?'Description':'Vendor or item'}" value="${esc(note)}" ${disabled}></div></td>
-        <td><input aria-label="Amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="$0.00" value="${esc(amount)}" ${disabled}></td>
-        <td>${r?`<button type="button" title="Remove expense" aria-label="Remove expense" data-action="voidCost" data-id="${esc(id)}">×</button>`:
-          '<button type="button" data-add-cost aria-label="Save new expense" title="Save row (Enter)">+</button>'}</td>
-      </tr>`;
+  // One editable worksheet for the billing records. Payroll contributes the part
+  // of each day's timesheet that hasn't already been recorded as a job cost.
+  function spendingRows(id,rows=costs(id)){
+    const actual=rows.filter(r=>!r.deleted&&Number.isSafeInteger(r.amount));
+    const labor=laborSources(id,actual);
+    const names=new Map(labor.wages.map(w=>[personKey(w.name),w.name]));
+    const shifts=labor.extra.map(w=>({...w,category:'Labor',timesheet:true,
+      employee:names.get(w.employee)||w.employee,note:'Timesheet'}));
+    return {entries:actual.concat(shifts),labor};
+  }
+  const expenseLabel=k=>expenseGroups[k]||k;
+  const signedExpense=n=>(n<0?'+':n>0?'−':'')+D.display(Math.abs(n));
+  const cellOption=(key,label,selected)=>`<option value="${esc(key)}" ${key===selected?'selected':''}>${esc(label)}</option>`;
+  const moneyInput=raw=>String(raw||'').replace(/^[−+](?=\$)/,'');
+  function sheetLine(id,r,today,filter){
+    if(r?.timesheet)return `<tr data-timesheet>
+      <td><input type="date" value="${esc(r.date)}" tabindex="-1" aria-label="Workday" readonly></td><td>${esc(expenseDescription(r))}</td><td>Payroll</td>
+      <td>${signedExpense(r.amount)}</td>
+      <td><button type="button" data-gl-time="${esc(r.date)}" title="Open this workday in Timesheet">Timesheet</button></td>
+    </tr>`;
+    const key=r?.id||'new',d=sheetDrafts(id).get(key);
+    const cat=d?.category??r?.category??(filter.length===1?filter[0]:'Materials');
+    const date=d?.date??r?.date??today;
+    const note=d?.note??(r?expenseDescription(r):'');
+    const amount=d?.amount??(r?signedExpense(r.amount):'');
+    const opts=[...expenseKeys,...categories.filter(c=>!expenseKeys.includes(c))];
+    if(!opts.includes(cat))opts.push(cat);
+    return `<tr data-cost-row="${esc(key)}" ${r?'':'data-blank'} data-version="${esc(d?.version??r?.updated??r?.created??'')}"
+        ${d?'data-dirty':''} ${d?.noteEdited?'data-note-edited':''} ${d?.error?'data-error':''} ${cat==='Labor'?'data-payroll':''} ${cat==='Refund'?'data-credit':''}>
+      <td><input name="date" type="date" aria-label="Date" value="${esc(date)}" max="${today}"></td>
+      <td><div class="jr-description">
+        <input type="text" name="note" aria-label="Description" autocomplete="off" maxlength="300" placeholder="${r?esc(expenseLabel(cat)):'New entry'}" value="${esc(note)}">
+      </div></td>
+      <td><div class="jr-category"><select name="category" aria-label="Category">${opts.map(k=>cellOption(k,k==='Materials'?'Materials':expenseLabel(k),cat)).join('')}</select>
+        ${r?.units?`<select name="units" aria-label="Days worked">${[.5,1].map(n=>cellOption(String(n),n===1?'1 day':'½ day',String(d?.units??r.units))).join('')}</select>`:''}
+      </div></td>
+      <td><input type="text" name="amount" inputmode="decimal" aria-label="Amount" autocomplete="off" placeholder="$0.00" maxlength="18" value="${esc(amount)}"></td>
+      <td><div class="jr-buttons">${r?receiptControl(r)+`<button type="button" data-action="voidCost" data-id="${esc(key)}" title="Remove entry" aria-label="Remove entry">×</button>`:
+        '<button type="button" data-add-cost title="Save new row" aria-label="Save new row">Add</button>'}
+        ${r?'<button type="button" data-gl-commit>Save</button>':''}
+        <button type="button" data-gl-revert title="Discard changes" aria-label="Discard changes">Undo</button>
+      </div></td></tr>`;
+  }
+  const columnsGL={date:'Date',note:'Description',category:'Category',amount:'Amount'};
+  // These are the two existing forecast remainders, independent of actual expenses.
+  const dueNames={labor:'Payroll',materials:'Materials'};
+  function dueBar(){
+    return `<div class="jr-due" role="group" aria-label="Payroll and materials still due">
+      <strong>Still due</strong>
+      ${Object.entries(dueNames).map(([k,label])=>`<label><span>${label}<small></small></span>
+        <input type="text" autocomplete="off" inputmode="decimal" enterkeyhint="done" maxlength="18" data-cost-due="${k}"
+          aria-label="${label} still due" aria-description="Clear to use the forecast. Enter zero if paid in full." placeholder="Set amount">
+      </label>`).join('')}
+      <output aria-label="Payroll and materials combined"></output>
+      <div class="jr-due-note">Clear an amount to use the forecast. Enter 0 if nothing is due.</div>
+      <div role="alert"></div>
+    </div>`;
+  }
+  function showDue(book,labor){
+    const bar=book.querySelector('.jr-due'),id=book.job;
+    if(!bar||!book.valid())return;
+    const t=ledger.totals(id),source=labor||laborSources(id,costs(id));
+    const f=projectForecast(id,t,t.plan,t.days,source);
+    const left={labor:f.payroll,materials:f.left.materials};
+    const out=bar.querySelector('output');
+    out.textContent=Object.values(left).every(Number.isSafeInteger)?D.display(left.labor+left.materials):'—';
+    for(const el of bar.querySelectorAll('[data-cost-due]')){
+      if(el._edit)continue;
+      const key=el.dataset.costDue,n=left[key],manual=t.manual[key]!=null;
+      el.dataset.value=n??'';
+      el.dataset.manual=String(manual);
+      el.value=n==null?'':D.display(n);
+      el.title=manual?'Manual amount. Clear to use the forecast.':'Edit the forecast amount';
+      el.closest('label').querySelector('small').textContent=manual?'Manual':n!=null?'Auto':'';
     }
-    const error=[...edits.values()].find(d=>d.error)?.error;
-    return `<section class="jr-sheet" data-sheet="${esc(p.id)}" data-owner="${esc(scope())}">
-      <div class="jr-bar"><h3>Expense Log</h3>
-        <div class="od-controls">${button('Scan / upload','scanCosts',p.id)}${button('Fetch','fetchCosts',p.id)}${button('Log labor','logLabor',p.id)}${button('Crew rates','crewSettings')}
-          ${rows.length?button('Export CSV','exportCosts',p.id):''}</div></div>
-      <div class="jr-scroll"><table aria-label="Project expenses" class="jr-table">
-        <colgroup><col><col><col><col><col></colgroup>
-        <thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Amount</th><th aria-label="Row actions"></th></tr></thead>
-        <tbody>${rows.map(line).join('')}${blanks.map(key=>line(null,key)).join('')}</tbody>
-      </table></div>
-      <div class="jr-status" role="alert">${esc(error||'')}</div>
-      <footer class="jr-totals">${totalsFoot(p,rows)}</footer>
-      ${ledger.totals(p.id).total==null?button('Set project total','portalBilling','financials'):''}
+  }
+  function bindDue(book){
+    const bar=book.querySelector('.jr-due');
+    if(!bar)return;
+    const alert=bar.querySelector('[role=alert]');
+    for(const el of bar.querySelectorAll('[data-cost-due]')){
+      const key=el.dataset.costDue;
+      el.onfocus=()=>{
+        const current=ledger.totals(book.job);
+        el._edit={original:current.manual[key],dirty:false,mode:current.useManual};
+        el.value=el.dataset.value===''?'':(Number(el.dataset.value)/100).toFixed(2);
+        el.select();
+      };
+      el.oninput=()=>{if(el._edit)el._edit.dirty=true;alert.textContent='';};
+      el.onkeydown=e=>{
+        if(e.key==='Enter'||e.key==='Escape'){
+          e.preventDefault();e.stopPropagation();
+          if(e.key==='Escape'&&el._edit)el._edit.dirty=false;
+          el.blur();
+        }
+      };
+      el.onblur=()=>{
+        const edit=el._edit;
+        el._edit=null;
+        if(!book.valid()||!edit)return;
+        try{
+          if(edit.dirty){
+            checkScope(book.owner);
+            const current=ledger.totals(book.job),raw=el.value.trim();
+            if(current.manual[key]!==edit.original||current.useManual!==edit.mode)
+              throw Error('The forecast changed. Review the latest amount and try again.');
+            if(!isOpen(getProject(book.job))||window.HubOutstanding?.()==null)throw Error('Reopen the project to edit this forecast.');
+            if(raw&&!/^\$?\s*(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw))
+              throw Error('Enter a nonnegative dollar amount with up to two decimal places.');
+            const n=raw?Math.round(Number(raw.replace(/[$,\s]/g,''))*100):null;
+            if(n!=null||edit.original!=null){
+              ledger.saveFigure(book.job,key,n);
+              const view=book.closest('.pr-project')?.querySelector('[data-finance-view]');
+              if(view?.dataset.financeView===book.job)view.dispatchEvent(new CustomEvent('ops-figures-saved',{bubbles:true,detail:key}));
+              else syncForecasts();
+            }
+          }
+        }catch(err){alert.textContent=err.message;}
+        showDue(book);
+      };
+    }
+  }
+  document.addEventListener('ops-figures-saved',event=>{
+    for(const book of document.querySelectorAll('project-cost-ledger')){
+      if(book.job===event.target.dataset.financeView)showDue(book);
+    }
+  });
+  function costPanel(p,v){
+    return `<section class="jr-sheet" data-sheet="${esc(p.id)}" data-owner="${esc(scope())}" aria-label="Project expenses">
+      <header class="jr-bar"><h3>General Ledger</h3>
+        <button type="button" class="bc-primary" data-action="spendingEntry" data-gl-add aria-haspopup="dialog">Add Entry</button>
+      </header>
+      <div class="jr-groups" aria-label="Filter by category" role="group">
+        ${['',...expenseKeys].map(k=>`<button type="button" data-gl-group="${k}" aria-pressed="false"><span>${k?expenseLabel(k):'Total spent'}</span><strong ${k?'':'data-gl-total'}></strong></button>`).join('')}
+      </div>
+      ${isOpen(p)?dueBar():''}
+      <div class="jr-tools">
+        <input type="search" autocomplete="off" data-gl-search aria-label="Search expenses" placeholder="Search expenses" value="${esc(v.search)}">
+        <button type="button" data-action="logLabor" data-id="${esc(p.id)}">Log labor</button>
+        <details><summary>Tools</summary><div>
+          <button type="button" data-gl-colors>Category colors</button>
+          ${button('Scan / upload','scanCosts',p.id)}${button('Fetch receipts','fetchCosts',p.id)}
+          ${button('Crew rates','crewSettings')}${button('Materials list','portalJump','materials')}
+          ${button('Export CSV','exportCosts',p.id)}
+        </div></details>
+      </div>
+      <div class="jr-status" role="alert"></div>
+      <div class="jr-scroll">
+        <table class="jr-table" aria-label="Project spending">
+          <colgroup><col><col><col><col><col></colgroup>
+          <thead><tr>${Object.entries(columnsGL).map(([key,name])=>`<th scope="col"><div>
+            <button type="button" data-gl-sort="${key}">${name}<span aria-hidden="true"></span></button>
+            ${key==='category'?'<button type="button" data-gl-colors title="Category colors" aria-label="Category colors" aria-haspopup="dialog"></button>':''}
+          </div></th>`).join('')}<th scope="col" aria-label="Actions"></th></tr></thead>
+              <tbody></tbody>
+        </table>
+      </div>
+      <div class="jr-count"><span></span><strong data-gl-subtotal></strong></div>
+      <div class="jr-feedback" role="status"></div>
+      <details class="jr-summary"><summary>Project totals</summary>
+        <div class="jr-totals"></div>
+        ${ledger.totals(p.id).total==null?button('Set project total','portalBilling','financials'):''}
+      </details>
     </section>`;
   }
+
   function cellFocus(control){
     const tr=control?.closest('[data-cost-row]');
     if(!tr||!control.name)return;
     const host=tr.closest('[data-sheet]');
-    return {project:host.dataset.sheet,key:tr.dataset.costRow,name:control.name,start:control.selectionStart,end:control.selectionEnd,scroll:host.querySelector('.jr-scroll').scrollLeft};
+    return {project:host.dataset.sheet,key:tr.dataset.costRow,name:control.name,start:control.selectionStart,end:control.selectionEnd,scroll:host.querySelector('.jr-scroll').scrollLeft,top:host.querySelector('.jr-scroll').scrollTop};
   }
   function restoreCell(el,info){
     const host=[...el.querySelectorAll('[data-sheet]')].find(h=>h.dataset.sheet===info.project);
@@ -1529,6 +1880,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     input.focus({preventScroll:true});
     if(info.start!=null&&input.setSelectionRange)input.setSelectionRange(info.start,info.end);
     host.querySelector('.jr-scroll').scrollLeft=info.scroll;
+    host.querySelector('.jr-scroll').scrollTop=info.top;
   }
   const rowFields=tr=>Object.fromEntries([...tr.querySelectorAll('[name]')].map(el=>[el.name,el.value]));
   function readAmount(values){
@@ -1542,32 +1894,51 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
   function trackCell(tr){
     const sheet=tr.closest('[data-sheet]'),id=sheet.dataset.sheet,key=tr.dataset.costRow;
     if(sheet.dataset.owner!==scope())return;
-    const draft={...rowFields(tr),version:tr.dataset.version};
+    const draft={...rowFields(tr),version:tr.dataset.version,noteEdited:tr.hasAttribute('data-note-edited')};
+    draft.amount=moneyInput(draft.amount);
     sheetDrafts(id).set(key,draft);
     tr.setAttribute('data-dirty','');
     tr.removeAttribute('data-error');
-    sheet.querySelector('[role=alert]').textContent='';
+    sheet.querySelector('.jr-status').textContent='';
     return draft;
   }
   function abandon(tr){
-    const host=tr.closest('[data-sheet]'),id=host.dataset.sheet;
-    tr.removeAttribute('data-dirty');
-    sheetDrafts(id).delete(tr.dataset.costRow);
-    const copy=document.createElement('div');
-    copy.innerHTML=costPanel(getProject(id));
-    const reset=[...copy.querySelectorAll('[data-cost-row]')].find(r=>r.dataset.costRow===tr.dataset.costRow);
-    if(reset)tr.replaceWith(reset);else tr.remove();
-    host.querySelector('[role=alert]').textContent=copy.querySelector('[role=alert]')?.textContent||'';
-    return reset;
+    const host=tr.closest('[data-sheet]'),id=host.dataset.sheet,key=tr.dataset.costRow;
+    sheetDrafts(id).delete(key);
+    const book=host.closest('project-cost-ledger');
+    book.drawTable();
+    return [...book.querySelectorAll('tr[data-cost-row]')].find(r=>r.dataset.costRow===key);
+  }
+  function writeSpendingRow(rows,put,id,key,d,fresh,amount){
+    const old=fresh?null:rows.find(r=>r.id===key&&r.projectId===id&&r.type==='jobCost'&&!r.deleted);
+    if(!fresh&&(!old||(old.updated||old.created||'')!==d.version))throw Error('This row changed elsewhere. Undo your edit to reload it.');
+    const now=new Date().toISOString();
+    const row={...old,id:old?.id||crypto.randomUUID(),type:'jobCost',created:old?.created||now,updated:now,
+      projectId:id,date:d.date,note:d.note.trim(),amount,category:d.category};
+    // A description edit never reassigns a shift or changes who was paid.
+    if(old&&!d.noteEdited&&old.category===d.category)row.note=old.note;
+    if(d.category==='Labor'){
+      if(old?.units){
+        const units=Number(d.units),slot=old.slot;
+        if(![.5,1].includes(units)||!row.employee)throw Error('Check the workday in Log labor.');
+        const logged=rows.filter(r=>r.id!==key&&r.type==='jobCost'&&!r.deleted&&r.date===d.date&&r.category==='Labor'&&r.units&&
+          ((slot>=0&&r.slot===slot)||personKey(r.employee)===personKey(row.employee))).reduce((n,r)=>n+r.units,0);
+        if(logged+units>1)throw Error(row.employee+' already has time on this date. Check the workday.');
+        row.units=units;
+        if(units!==old.units||amount!==old.amount)row.dayRate=Math.round(amount/units);
+      }
+    }else{
+      delete row.employee;delete row.units;delete row.dayRate;delete row.slot;
+    }
+    put(row);
   }
   async function commit(tr,move=false){
     const host=tr.closest('[data-sheet]'),id=host.dataset.sheet,key=tr.dataset.costRow;
     const owner=host.dataset.owner,token=owner+'|'+id+'|'+key;
     if(pending.has(token)||!host.isConnected||owner!==scope())return;
-    const edits=sheetDrafts(id),d=edits.get(key)||trackCell(tr);
-    const fresh=tr.hasAttribute('data-blank');
-    if(fresh&&!d.note.trim()&&!d.amount.trim()&&!move)return;
-    const alert=host.querySelector('[role=alert]');
+    const edits=sheetDrafts(id),d=edits.get(key)||trackCell(tr),fresh=tr.hasAttribute('data-blank');
+    if(!d||fresh&&!move)return;
+    const alert=host.querySelector('.jr-status');
     pending.add(token);
     try{
       checkScope(owner);
@@ -1575,22 +1946,20 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       if(!d.date||d.date>businessDate())throw Error('Choose a date through today.');
       if(!categories.includes(d.category))throw Error('Choose a category.');
       const amount=readAmount(d);
-      if(!d.note.trim())throw Error('Add a vendor or description.');
-      const inputs=[...tr.querySelectorAll('input,select,button')];
-      for(const input of inputs)input.disabled=true;
+      for(const input of tr.querySelectorAll('input,select,button'))input.disabled=true;
       await HubDocuments.mutate(owner,(rows,put)=>{
         checkScope(owner);
-        const old=!fresh&&rows.find(r=>r.id===key&&r.projectId===id&&r.type==='jobCost'&&!r.deleted&&!r.units);
-        if(!fresh&&(!old||(old.updated||old.created)!==d.version))throw Error('This expense changed. Press Escape to reload it.');
-        const now=new Date().toISOString();
-        put({...old,id:old?.id||crypto.randomUUID(),type:'jobCost',created:old?.created||now,updated:now,
-          projectId:id,date:d.date,note:d.note.trim(),amount,category:d.category});
+        if(!isOwner(getProject(id)))throw Error('Reopen the project before saving.');
+        writeSpendingRow(rows,put,id,key,d,fresh,amount);
       });
       if(scope()!==owner)return;
       if(edits.get(key)===d)edits.delete(key);
       tr.removeAttribute('data-dirty');
-      if(move&&host.isConnected&&!host.closest('[hidden]')&&(!document.activeElement||document.activeElement===document.body||host.contains(document.activeElement))){
-        // Move to the next description after the ledger publishes the updated rows.
+      if(fresh){
+        const v=bookView(id);
+        v.filter=[];v.search='';v.top=0;v.sort='date';v.direction=-1;
+      }
+      if(move&&fresh&&host.isConnected&&!host.closest('[hidden]')){
         const root=host.closest('.ops-root');
         if(root)root._enterExpense=id;
       }
@@ -1599,7 +1968,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       alert.textContent=err.message;
       tr.setAttribute('data-error','');
       for(const input of tr.querySelectorAll('input,select,button'))input.disabled=false;
-      if(move)tr.querySelector(!d.note.trim()?'[name=note]':'[name=amount]')?.focus();
+      if(move)tr.querySelector('[name=amount]')?.focus();
       if(!host.isConnected||host.closest('[hidden]'))status(err.message,true);
     }finally{pending.delete(token);}
   }
@@ -1613,45 +1982,65 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     field?.focus({preventScroll:true});field?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   document.addEventListener('focusin',e=>{
-    const input=e.target;
-    if(!input.matches('[data-cost-row] input[name=amount]')||!input.value)return;
-    const row=input.closest('tr');
-    if(!row.hasAttribute('data-dirty'))input.value=input.value.replace(/[$,-]/g,'');
-    input.select();
+    const f=e.target;
+    if(!f.matches('[data-cost-row] input[name=amount]')||!f.value)return;
+    if(!f.closest('[data-dirty]'))f.value=f.value.replace(/^[−+-]?\$/,'');
+    f.value=f.value.replace(/,/g,'');
+    f.select();
   });
-  document.addEventListener('input',e=>{
-    const tr=e.target.closest('[data-cost-row]');
-    if(!tr||tr.hasAttribute('data-labor'))return;
-    const a=tr.querySelector('[name=amount]');
-    if(e.target.name==='category'&&a.value.startsWith('-$'))a.value=a.value.slice(1);
+  function editCostCell(e){
+    const f=e.target,tr=f.closest('[data-cost-row]');
+    if(!tr||!f.name||f.disabled)return;
+    const cat=tr.querySelector('[name=category]').value;
+    if(f.name==='note')tr.setAttribute('data-note-edited','');
+    if(f.name==='category'){
+      paintCategory(tr,cat,expenseColors());
+      tr.toggleAttribute('data-payroll',cat==='Labor');
+      tr.toggleAttribute('data-credit',cat==='Refund');
+    }
+    if(f.name==='units'){
+      const old=costs(tr.closest('[data-sheet]').dataset.sheet).find(r=>r.id===tr.dataset.costRow);
+      if(old?.dayRate)tr.querySelector('[name=amount]').value=(Math.round(old.dayRate*Number(f.value))/100).toFixed(2);
+    }
     trackCell(tr);
-  });
+  }
+  document.addEventListener('input',editCostCell);
+  document.addEventListener('change',e=>{if(e.target.matches('[data-cost-row] select,[data-cost-row] input[type=date]'))editCostCell(e);});
   document.addEventListener('focusout',e=>{
     const tr=e.target.closest('[data-cost-row]');
-    if(!tr||tr.hasAttribute('data-labor')||!tr.isConnected)return;
+    if(!tr||!tr.isConnected)return;
     if(e.target.name==='amount'&&!tr.hasAttribute('data-dirty')&&e.target.value){
       const row=costs(tr.closest('[data-sheet]').dataset.sheet).find(r=>r.id===tr.dataset.costRow);
-      if(row)e.target.value=D.display(row.amount);
+      if(row)e.target.value=signedExpense(row.amount);
     }
-    if(tr.hasAttribute('data-dirty')&&!tr.contains(e.relatedTarget))commit(tr);
+    if(!tr.hasAttribute('data-dirty')||tr.contains(e.relatedTarget)||tr.hasAttribute('data-blank'))return;
+    if(e.relatedTarget)commit(tr);
+    else setTimeout(()=>{if(tr.isConnected&&tr.hasAttribute('data-dirty')&&!tr.contains(document.activeElement))commit(tr);},0);
   });
   document.addEventListener('keydown',e=>{
-    const input=e.target,tr=input.closest('[data-cost-row]');
-    if(!tr||input.tagName==='BUTTON'||e.isComposing||e.defaultPrevented)return;
+    const f=e.target,tr=f.closest('[data-cost-row]');
+    if(!tr||f.tagName==='BUTTON'||e.isComposing||e.defaultPrevented)return;
     if(e.key==='Escape'&&tr.hasAttribute('data-dirty')){
-      e.preventDefault();e.stopPropagation();abandon(tr)?.querySelector('[name="'+input.name+'"]')?.focus();
-    }else if((e.key==='Enter'&&input.tagName==='INPUT')||
-         e.key==='Tab'&&!e.shiftKey&&input.name==='amount'&&tr.hasAttribute('data-dirty')&&tr.hasAttribute('data-blank')){
+      e.preventDefault();e.stopPropagation();abandon(tr)?.querySelector('[name="'+f.name+'"]')?.focus();
+    }else if(e.key==='Enter'&&f.tagName==='INPUT'||
+         e.key==='Tab'&&!e.shiftKey&&f.name==='amount'&&tr.hasAttribute('data-dirty')&&tr.hasAttribute('data-blank')){
       e.preventDefault();
-      if(tr.hasAttribute('data-blank')&&input.name==='note'&&!tr.querySelector('[name=amount]').value)tr.querySelector('[name=amount]').focus();
+      if(tr.hasAttribute('data-blank')&&f.name==='note'&&!tr.querySelector('[name=amount]').value)tr.querySelector('[name=amount]').focus();
       else if(tr.hasAttribute('data-dirty')||tr.hasAttribute('data-blank'))commit(tr,true);
-      else tr.nextElementSibling?.querySelector('[name="'+input.name+'"]')?.focus();
+      else tr.nextElementSibling?.querySelector('[name="'+f.name+'"]')?.focus();
+    }else if(f.matches('input[type=text]')&&['ArrowUp','ArrowDown'].includes(e.key)){
+      let next=tr;
+      while(next=next[e.key==='ArrowUp'?'previousElementSibling':'nextElementSibling']){
+        const input=next.querySelector('[name="'+f.name+'"]:enabled');
+        if(input){e.preventDefault();input.focus();input.select();break;}
+      }
     }
   });
   document.addEventListener('click',e=>{
-    const b=e.target.closest('[data-add-cost]');
+    const b=e.target.closest('[data-add-cost],[data-gl-commit]');
     if(b)commit(b.closest('[data-cost-row]'),true);
   });
+
 
   function showOriginal(row,key){
     const viewer=document.createElement('dialog');
@@ -1686,7 +2075,7 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
       checkScope(key);
       if(!isOwner(getProject(project)))throw Error('Reopen the project as the owner.');
       const row=find(costs(project));
-      if(!row)throw Error('Reopen the Expense Log and try again.');
+      if(!row)throw Error('Reopen the expense report and try again.');
       if(file===undefined&&row.receiptFile instanceof Blob)return showOriginal(row,key);
       if(row.receiptFile)throw Error('This expense already has a receipt.');
       if(tr.hasAttribute('data-dirty'))throw Error('Finish editing this row before adding a receipt.');
@@ -1748,11 +2137,12 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
 
   async function exportCosts(id){
     const key=scope();
-    const current=(await HubDocuments.list(key)).filter(r=>r.type==='jobCost'&&r.projectId===id&&!r.deleted);
+    const rows=(await HubDocuments.list(key)).filter(r=>r.type==='jobCost'&&r.projectId===id&&!r.deleted);
     checkScope(key);
-    if([...sheetDrafts(id).values()].some(d=>d.error))throw Error('Finish or cancel the highlighted row before exporting.');
+    if(sheetDrafts(id).size)throw Error('Save or undo your edits before exporting.');
     const p=getProject(id);if(!isOwner(p))return;
-    const values=[['Project','Date','Category','Employee','Paid days','Cost ($)','Description'],...current.map(r=>[p.name,r.date,r.category,r.employee||'',r.units||'',r.amount/100,r.note])];
+    const {entries:current}=spendingRows(id,rows);
+    const values=[['Project','Date','Category','Employee','Paid days','Cost ($)','Description','Source'],...current.map(r=>[p.name,r.date,expenseLabel(r.category),r.employee||'',r.units||'',r.amount/100,r.note,r.timesheet?'Timesheet':'Ledger'])];
     const totals=profit(p,current);
     values.push([],['Project total',Number.isFinite(totals.price)?totals.price/100:''],['Expenses',totals.spent/100],['Total less logged',totals.left==null?'':totals.left/100],['Margin on logged costs',totals.margin==null?'':totals.margin.toFixed(2)+'%']);
     const quote=value=>'"'+String(value).replace(/^\s*[=+\-@\t\r]/,match=>"'"+match).replaceAll('"','""')+'"';
@@ -1769,7 +2159,195 @@ window.OpsOwnerDesk=({glide=()=>{},S,D,esc,button,input,area,dialog,status,refre
     if(!window.HubExpenseImport)throw Error('Receipt tools could not load. Refresh the Hub.');
     return HubExpenseImport.open({project,owner,check,mode,categories,readAmount,today:businessDate(),esc,files});
   }
-  function projectPanel(p){return costPanel(p);}
+  function projectPanel(p){
+    return isOwner(p)?`<project-cost-ledger data-job="${esc(p.id)}"></project-cost-ledger>`:'';
+  }
+
+  // Project register and Expenses share one view of the cost records. Keep only
+  // transient controls and unsubmitted input here, scoped to the current owner.
+  const expenseGroups={Labor:'Payroll',Materials:'Materials / Supplies',Disposal:'Landfill Fees',Other:'Other Expense'};
+  const expenseKeys=Object.keys(expenseGroups);
+  const expenseGroup=key=>key==='Supplies'?'Materials':Object.hasOwn(expenseGroups,key)?key:'Other';
+  const expenseColorKey=()=> 'tagims:expense-colors:v1:'+scope();
+  function expenseColors(){
+    try{
+      const prefs=JSON.parse(localStorage.getItem(expenseColorKey())||'{}');
+      return Object.fromEntries(categories.filter(k=>/^#[0-9a-f]{6}$/i.test(prefs[k])).map(k=>[k,prefs[k]]));
+    }catch{return {};}
+  }
+  function paintCategory(el,key,colors){
+    const color=key&&(colors[key]||colors[expenseGroup(key)]);
+    el.toggleAttribute('data-colored',!!color);
+    if(color)el.style.setProperty('--cost-color',color);
+    else el.style.removeProperty('--cost-color');
+  }
+  function colorSpending(host){
+    const colors=expenseColors();
+    for(const el of host.querySelectorAll('[data-gl-group],[data-entry-category],[data-timesheet],[data-cost-row]')){
+      const key=el.dataset.glGroup??el.dataset.entryCategory??(el.hasAttribute('data-timesheet')?'Labor':el.querySelector('[name=category]')?.value);
+      paintCategory(el,key,colors);
+    }
+  }
+  function editExpenseColors(book){
+    const owner=scope(),colors=expenseColors();
+    const line=k=>{
+      const name=expenseLabel(k);
+      return `<div class="jr-color-row"><label>${esc(name)}
+        <span class="jr-swatch"><input type="color" data-color-key="${k}" aria-label="${esc(name)} color" value="${colors[k]||colors[expenseGroup(k)]||'#ffffff'}" data-enabled="${!!colors[k]}"></span>
+        </label><button type="button" data-clear-color aria-label="Clear ${esc(name)} color">Clear</button></div>`;
+    };
+    const popup=dialog('Category colors',`<div class="jr-colors">
+      ${expenseKeys.map(line).join('')}
+      <details><summary>More categories</summary>${categories.filter(k=>!expenseKeys.includes(k)).map(line).join('')}</details>
+    </div>`,()=>{
+      checkScope(owner);
+      if(!book.valid())throw Error('Reopen this project.');
+      const next={};
+      for(const item of popup.querySelectorAll('[data-color-key]')){
+        if(item.dataset.enabled==='true'&&/^#[0-9a-f]{6}$/i.test(item.value))next[item.dataset.colorKey]=item.value;
+      }
+      localStorage.setItem(expenseColorKey(),JSON.stringify(next));
+      colorSpending(book);
+    });
+    for(const item of popup.querySelectorAll('[data-color-key]')){
+      const clear=item.closest('.jr-color-row').querySelector('button');
+      if(item.type!=='color'){
+        item.parentElement.classList.add('hex');
+        item.maxLength=7;item.pattern='#[A-Fa-f0-9]{6}';item.title='Use a six-digit hex color, such as #207aba';
+      }
+      const paint=()=>{
+        clear.disabled=item.dataset.enabled!=='true';
+        item.parentElement.style.setProperty('--swatch',!clear.disabled&&/^#[0-9a-f]{6}$/i.test(item.value)?item.value:'transparent');
+      };
+      item.oninput=item.onchange=()=>{item.dataset.enabled='true';paint();};
+      clear.onclick=()=>{item.dataset.enabled='false';item.value='#ffffff';paint();};
+      paint();
+    }
+  }
+  function expenseDescription(r){
+    const note=r.note===r.category?'':String(r.note||'').trim();
+    if(r.employee&&(r.timesheet||!note||/^(full|half) day$/i.test(note)))return r.employee+' Pay';
+    return note||expenseLabel(r.category);
+  }
+  const bookViews=new Map();
+  let bookOwner=scope();
+  function resetBooks(){
+    if(bookOwner!==scope()){bookViews.clear();bookOwner=scope();}
+  }
+  S.on(resetBooks);
+  function bookView(id){
+    resetBooks();
+    if(!bookViews.has(id))bookViews.set(id,{sort:'date',direction:-1,filter:[],search:''});
+    return bookViews.get(id);
+  }
+  class ProjectCostLedger extends HTMLElement{
+    connectedCallback(){
+      this.job=this.dataset.job;
+      this.owner=scope();
+      this.view=bookView(this.job);
+      this.onclick=e=>this.handleClick(e);
+      this.oninput=e=>{
+        if(!e.target.matches('[data-gl-search]'))return;
+        this.view.search=e.target.value;
+        this.drawTable(true);
+      };
+      this.onkeydown=e=>{
+        if(e.key==='Escape'&&this.querySelector('.jr-tools details[open]')){
+          const menu=this.querySelector('.jr-tools details');
+          menu.open=false;menu.querySelector('summary').focus();
+        }
+      };
+      this.onfocusout=e=>{
+        const menu=e.target.closest('.jr-tools details');
+        if(menu)setTimeout(()=>{if(!menu.contains(document.activeElement))menu.open=false;},100);
+      };
+      if(!this.closest('[hidden]'))this.activate();
+    }
+    valid(){
+      return this.isConnected&&this.owner===scope()&&this.dataset.job===this.job&&
+        this.closest('[data-project-context-id]')?.dataset.projectContextId===this.job&&isOwner(getProject(this.job));
+    }
+    activate(){
+      if(!this.valid())return;
+      if(window.HubOutstanding?.()==null){this.innerHTML='<p>Waiting for project costs.</p>';return;}
+      const v=this.view;
+      this.innerHTML=costPanel(getProject(this.job),v);
+      bindDue(this);
+      const scroller=this.querySelector('.jr-scroll'),summary=this.querySelector('.jr-summary');
+      summary.open=!!v.summary;
+      summary.ontoggle=()=>{if(this.isConnected)v.summary=summary.open;};
+      scroller.onscroll=()=>{if(this.isConnected)v.top=scroller.scrollTop;};
+      this.drawTable();
+    }
+    drawTable(reset=false){
+      if(!this.valid()||!this.querySelector('.jr-table'))return;
+      const v=this.view,id=this.job,{entries,labor}=spendingRows(id);
+      const groups=Object.fromEntries(expenseKeys.map(k=>[k,0]));
+      for(const row of entries)groups[expenseGroup(row.category)]+=row.amount;
+      for(const b of this.querySelectorAll('[data-gl-group]')){
+        const key=b.dataset.glGroup;
+        b.setAttribute('aria-pressed',String(key?v.filter.includes(key):!v.filter.length));
+        b.querySelector('strong').textContent=D.display(key?groups[key]:sumAmounts(entries));
+      }
+      const query=v.search.trim().toLowerCase();
+      const shown=entries.filter(r=>(!v.filter.length||v.filter.includes(expenseGroup(r.category)))&&
+        (!query||[r.date,r.note,r.employee,expenseDescription(r),r.category,expenseLabel(expenseGroup(r.category)),D.display(r.amount),(r.amount/100).toFixed(2)].join(' ').toLowerCase().includes(query)));
+      const byDate=(a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.created||'').localeCompare(String(b.created||''));
+      const compare=v.sort==='date'?byDate:v.sort==='amount'?((a,b)=>b.amount-a.amount):
+        v.sort==='note'?((a,b)=>expenseDescription(a).localeCompare(expenseDescription(b))):
+        ((a,b)=>expenseLabel(expenseGroup(a.category)).localeCompare(expenseLabel(expenseGroup(b.category))));
+      shown.sort((a,b)=>compare(a,b)*v.direction||byDate(b,a));
+      for(const b of this.querySelectorAll('[data-gl-sort]')){
+        const active=v.sort===b.dataset.glSort;
+        b.closest('th').setAttribute('aria-sort',active?(v.direction===1?'ascending':'descending'):'none');
+        b.querySelector('span').textContent=active?(v.direction===1?'↑':'↓'):'';
+      }
+      const today=businessDate();
+      const line=r=>sheetLine(id,r,today,v.filter);
+      const current=this.contains(document.activeElement)?cellFocus(document.activeElement):null;
+      const scroll=this.querySelector('.jr-scroll');
+      if(reset)v.top=0;
+      this.querySelector('tbody').innerHTML=line(null)+shown.map(line).join('')+
+        (shown.length?'':`<tr class="jr-empty"><td colspan="5">${entries.length?'No matches. <button type="button" data-gl-reset>Clear filters</button>':'Enter the first expense above.'}</td></tr>`);
+      colorSpending(this);
+      showDue(this,labor);
+      this.querySelector('.jr-count span').textContent=shown.length+(shown.length===1?' entry':' entries');
+      this.querySelector('[data-gl-subtotal]').textContent=(query||v.filter.length?'Filtered ':'Total ')+D.display(sumAmounts(shown));
+      this.querySelector('.jr-totals').innerHTML=totalsFoot(getProject(id),entries);
+      this.querySelector('.jr-status').textContent=[...sheetDrafts(id).values()].find(d=>d.error)?.error||'';
+      this.querySelector('.jr-feedback').textContent=labor.state==='error'?'Timesheet unavailable':labor.state==='loading'?'Loading timesheet…':
+        labor.unpriced.length?'Some shifts lack a rate.':labor.extra.length?'Timesheet rows include only wages not already logged.':'';
+      scroll.scrollTop=v.top||0;
+      if(current)restoreCell(this,current);
+    }
+    handleClick(e){
+      const menu=this.querySelector('.jr-tools details'),b=e.target.closest('button');
+      if(menu&&(!menu.contains(e.target)||b))menu.open=false;
+      if(!b||!this.valid())return;
+      const x=b.dataset,v=this.view;
+      if('glColors' in x)editExpenseColors(this);
+      else if('glSort' in x){
+        v.direction=v.sort===x.glSort?-v.direction:x.glSort==='date'?-1:1;
+        v.sort=x.glSort;this.drawTable(true);
+      }else if('glGroup' in x||'glReset' in x){
+        const key=x.glGroup;
+        v.filter=!key?[]:v.filter.includes(key)?v.filter.filter(k=>k!==key):[...v.filter,key];
+        if(v.filter.length===expenseKeys.length)v.filter=[];
+        if(!key){v.search='';this.querySelector('[data-gl-search]').value='';}
+        this.drawTable(true);
+      }else if('glTime' in x){
+        const child=OpsWidgets.openBusinessSection('opsToday',this.closest('[data-ops-type=opsCRM]'))?._child;
+        child?._selectCalendar?.(x.glTime,'day','time',false);
+        child?.querySelector('.field-calendar')?.scrollIntoView({block:'start'});
+      }else if('glRevert' in x)abandon(b.closest('tr'));
+    }
+  }
+  if(!customElements.get('project-cost-ledger'))customElements.define('project-cost-ledger',ProjectCostLedger);
+  window.addEventListener('hub-project-wages',()=>{
+    for(const el of document.querySelectorAll('project-cost-ledger'))if(!el.closest('[hidden]'))el.drawTable();
+  });
+
+
 
 
 // Keep contact dates with this workspace's lead preferences. A phone link, a
@@ -3168,6 +3746,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       result.ts=Math.max(result.nws.length?result.nwsTime:0,result.met.length?result.metTime:0)||now;
       weatherCache.set(town,result);
       try{if(result.nws.length||result.met.length)localStorage.setItem(cacheKey(town),JSON.stringify(result));}catch{}
+      window.HubWeatherEffects?.updated(town);
       return result;
     })().finally(()=>pendingWeather.delete(town));
     pendingWeather.set(town,task);return task;
@@ -3211,10 +3790,28 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
   };
   const rainArt=kind=>`<svg class="rain-symbol" data-art="${kind}" viewBox="0 0 48 48" fill="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${skyArt[kind]}</svg>`;
   const rainPercent=p=>Number.isFinite(p)&&p>=0&&p<=100?Math.round(p)+'%':'&ndash;';
+  function weatherTown(){
+    try{const saved=localStorage.getItem(townKey());if(Object.hasOwn(towns,saved))return saved;}catch{}
+    return 'Milton';
+  }
+  const effectForecast={town:weatherTown,localStamp,forecastArt,readWeather,requestWeather};
+  // The Hub can restore a different tab before the forecast banner mounts.
+  let weatherOwner;
+  S.on(()=>{
+    const owner=scope();
+    if(owner===weatherOwner)return;
+    weatherOwner=owner;
+    if(S.mode==='demo'||S.mode==='cloud')window.HubWeatherEffects?.connect(effectForecast);
+  });
+  window.addEventListener('storage',e=>{
+    if(!e.key?.startsWith('hub:rain-forecast:v2:')&&!e.key?.startsWith('tagims:job-weather:v1:'))return;
+    const town=weatherTown();
+    if(e.key===cacheKey(town))weatherCache.delete(town);
+    window.HubWeatherEffects?.updated(town);
+  });
   function bindWeather(el){
-    const host=el.querySelector('.mast-forecast'),owner=scope();
-    let town='Milton';
-    try{const saved=localStorage.getItem(townKey());if(Object.hasOwn(towns,saved))town=saved;}catch{}
+    const host=el.querySelector('.mast-forecast'),owner=scope(),town=weatherTown();
+    window.HubWeatherEffects?.connect(effectForecast);
     const active=()=>el.contains(host)&&scope()===owner;
     const range=()=>Array.from({length:7},(_,i)=>offset(localStamp(Date.now()).slice(0,10),i));
     function paint(data){
@@ -3808,7 +4405,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
   function scheduleItem(v){
     const local=v.kind==='business',walk=!!v.clientId;
     const label=local?v.title:walk?meetingName(v):[getProject(v.project_id)?.name||'Site visit',v.title].filter(Boolean).join(' · ');
-    return {label,action:local?'editEvent':walk?'scheduleLead':'visitEdit',id:local?v.id:v.clientId||v.id};
+    return {label,action:local?'editEvent':walk?'editWalkBooking':'visitEdit',id:v.id};
   }
   function todayAgenda(entries){
     const rows=entries.map(v=>{
@@ -3870,13 +4467,15 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     if(launch){e.preventDefault();launch.click();}
   });
   let registerCount=0;
-  function cashRegister(){
+  function cashRegister(project=false){
     const id='till-'+(++registerCount);
     const keys=Array.from({length:12},(_,i)=>{
       const x=32+i%4*10,y=50+Math.floor(i/4)*6.2;
       return `<rect x="${x}" y="${y}" width="8" height="4.6" rx="1.3" fill="${i%4===3?'#ffc347':'#effffc'}"/>`;
     }).join('');
-    return `<button class="purchase-register" type="button" data-action="newPurchase" aria-label="New purchase" title="New purchase (Alt+P)" aria-haspopup="dialog" aria-keyshortcuts="Alt+P">
+    const action=project?'data-action="spendingEntry" data-ledger-register aria-haspopup="dialog"':'data-action="newPurchase" aria-haspopup="dialog"';
+    const label='Cash register';
+    return `<button class="purchase-register" type="button" ${action} aria-label="${label}" title="${label} (Alt+P)" aria-keyshortcuts="Alt+P">
       <svg viewBox="0 0 122 102" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id="${id}a" x2=".35" y2="1">
@@ -4090,8 +4689,8 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       const canSchedule=view.tab==='leads'?walkCandidates():null;
       const rows=(view.projects?S.data.projects:view.tab==='leads'?S.data.clients.filter(clientIsLead):view.tab==='active'?S.data.clients.filter(clientIsActive):S.data.clients).map(x=>{
         const name=x.name||'Untitled',detail=view.projects?clients.get(x.client_id)||x.address||'':x.address||x.phone||'';
-        return {id:x.id,name,detail,late:view.projects&&x.status==='archived'};
-      }).filter(r=>(r.name+' '+r.detail).toLowerCase().includes(q)).sort((a,b)=>a.late-b.late||directoryOrder.compare(a.name,b.name));
+        return {id:x.id,name,detail,late:view.projects&&x.status==='archived',matches:view.projects?(name+' '+detail).toLowerCase().includes(q):matchesClient(x,q)};
+      }).filter(r=>r.matches).sort((a,b)=>a.late-b.late||directoryOrder.compare(a.name,b.name));
       const action=view.projects?'openProject':view.tab==='leads'?'openWalkLead':view.tab==='active'?'openActiveClient':'openClient';
       list.innerHTML=rows.map(r=>{
         const id=esc(r.id),name=esc(r.name),initials=r.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]||'').join('').toUpperCase();
@@ -4741,36 +5340,102 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     select(pads.dataset.showNotes==='true'||notes.dataset.dirty==='true');
   }
 
+  // Let the same container queries that arrange the pads decide how they fold.
+  const notesLabel='<span>Notes<span class="pad-peer"> &amp; ToDo</span></span>';
+  const pairedPads=host=>getComputedStyle(host).getPropertyValue('--pair-pads').trim()==='1';
+
+  function bindPadHeader(head,toggle){
+    // Keep the ToDo history and paper controls independent of the fold action.
+    head.onclick=e=>{if(!e.target.closest('button'))toggle.click();};
+  }
+
   function mountProjectPads(root,id){
+    rememberRegisterView(root,id);
+    const prefix='tagims:project-pad:v1:'+scope()+':'+id+':';
+    function isOpen(key){
+      try{return sessionStorage.getItem(prefix+key)!=='closed';}catch{return true;}
+    }
+    function remember(key,open){
+      try{sessionStorage.setItem(prefix+key,open?'open':'closed');}catch{}
+    }
+    const walkthrough=root.querySelector('.project-walkthrough');
+    if(walkthrough){
+      walkthrough.open=isOpen('walkthrough');
+      walkthrough.ontoggle=()=>{if(walkthrough.isConnected)remember('walkthrough',walkthrough.open);};
+    }
     const sticky=root.querySelector('.project-pads .ops-stickies'),pad=root.querySelector('.project-pads .day-plan');
     if(!sticky||!pad)return;
     mountStickies(sticky,'tagims:ops-stickies:v1:'+scope()+':job:'+id);
     pad.dataset.planKey=planKey()+':job:'+id;
     bindGameplan(pad);
+    // Keep both editors mounted while folded, including any in-progress edits.
+    const controls=new Map(),pads=sticky.parentElement;
+    for(const [box,key,label] of [[sticky,'stickies','Notes'],[pad,'todo','ToDo']]){
+      const head=box.querySelector('.plan-head h3');
+      const toggle=document.createElement('button');
+      toggle.type='button';toggle.dataset.projectFold=key;
+      function setOpen(open){
+        box.hidden=!open;
+        toggle.setAttribute('aria-expanded',String(open));
+        if(open){
+          toggle.textContent='';
+          toggle.title='Collapse '+label;
+          toggle.setAttribute('aria-label',toggle.title);
+          head.prepend(toggle);
+        }else{
+          // The visible label also names the combined control on wider screens.
+          toggle.removeAttribute('title');
+          toggle.removeAttribute('aria-label');
+          toggle.innerHTML=box===sticky?notesLabel:label;
+          box.before(toggle);
+        }
+      }
+      bindPadHeader(head.parentElement,toggle);
+      controls.set(key,setOpen);
+      setOpen(isOpen(key));
+      toggle.onclick=()=>{
+        const open=box.hidden,pair=pairedPads(pads);
+        for(const [name,show] of controls){
+          if(!pair&&name!==key)continue;
+          show(open);
+          remember(name,open);
+        }
+        const target=pair&&!open?pads.querySelector('[data-project-fold=stickies]'):toggle;
+        target.focus({preventScroll:true});
+      };
+    }
   }
   function mountStickies(host,key){
     host.dataset.key=key;
-    host.innerHTML='<div class="sticky-paper"></div>';
+    host.innerHTML=`<div class="plan-head">
+      <h3>Notes</h3>
+      <button type="button" role="switch" data-sticky-paper aria-label="Colored paper" title="Colored paper" aria-checked="true"><i aria-hidden="true"></i></button>
+    </div><div class="sticky-paper"></div>`;
+    const paper=host.querySelector('[data-sticky-paper]');
     const root=host.querySelector('.sticky-paper').attachShadow({mode:'open'});
     root.innerHTML=`<style>
-      :host{--pad-height:257px;display:flex;flex-direction:column;min-width:0;overflow:auto;container-type:inline-size}
+      :host{display:flex;flex-direction:column;min-width:0;overflow:auto;container-type:inline-size}
       main{display:grid;flex:1;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:1px;background:var(--bc-edge)}
       article{display:flex;flex-direction:column;background:linear-gradient(155deg,#ffffff36,transparent 65%),var(--paper);min-width:0;overflow:hidden;color:#272521}
       nav{display:flex;align-items:center;padding:4px 8px 2px}
       nav button{display:grid;place-items:center;padding:0}
       nav [data-add-sticky]{font:500 26px/1 system-ui}
-      nav slot{display:block;margin-left:auto;padding-left:4px}
-      @container(max-width:290px){nav{padding-inline:3px}nav button{min-width:0;flex:0 1 32px}nav i{width:12px;height:12px}}
+      main[data-transparent]{background:var(--pr-base)}
+      main[data-transparent] article{background:transparent;color:var(--font-color);box-shadow:0 0 0 1px var(--bc-edge)}
+      main[data-transparent] [data-color]{display:none}
+      nav button:last-child{margin-left:auto;font-weight:400}
+      @container(max-width:310px){nav{padding-inline:3px}nav i{width:12px;height:12px}}
       button{border:none;color:inherit;cursor:pointer;background:transparent;border-radius:5px;min-width:32px;height:32px;font:600 21px system-ui}
 
       button:hover{background:#85858538}
       i{display:block;width:15px;height:15px;background:var(--tone);border-radius:50%;border:1px solid #0004}
-      [aria-pressed=true] i{outline:2px solid #39362b;outline-offset:1px}
-      nav button:last-child{font-weight:400}
+      [aria-pressed=true] i{outline:2px solid currentColor;outline-offset:1px}
+      button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
       textarea{display:block;width:100%;box-sizing:border-box;background:transparent;color:inherit;border:0;flex:1;resize:none;min-height:150px;height:150px;padding:7px 18px 15px;font:700 clamp(14.5px,1.35vw,19px)/1.29 "Ink Free","Segoe Print","Bradley Hand","Comic Sans MS",cursive}
       @media(max-width:600px) and (any-pointer:coarse){textarea{font-size:16px}nav button{min-width:clamp(32px,10vw,40px);height:40px}}
-      textarea:focus{outline:2px solid #0003;outline-offset:-3px}
-      textarea::placeholder{color:#39332385}
+      @container(max-width:380px){nav button{min-width:0;flex:0 1 40px}}
+      textarea:focus{outline:2px solid color-mix(in srgb,currentColor 23%,transparent);outline-offset:-3px}
+      textarea::placeholder{color:currentColor;opacity:.62}
       output{font:14px system-ui}
     </style><output role="status"></output><main></main>`;
     const grid=root.querySelector('main'),status=root.querySelector('output');
@@ -4782,9 +5447,17 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       if(!Array.isArray(saved)||saved.some(n=>typeof n?.text!=='string'))throw Error();
       if(saved.length)notes=saved;
     }catch{readable=false;status.textContent='Cannot read notes. Changes will not be saved.';}
+    // Keep the existing note-array format. A pad shares one paper setting across its notes.
+    let colored=notes[0].paper!==false;
+    function applyPaper(){
+      paper.setAttribute('aria-checked',String(colored));
+      grid.toggleAttribute('data-transparent',!colored);
+    }
+    applyPaper();
+    paper.onclick=()=>{colored=!colored;applyPaper();save();};
     function save(){
       if(!readable)return;
-      try{localStorage.setItem(key,JSON.stringify(notes));status.textContent='';}
+      try{localStorage.setItem(key,JSON.stringify(notes.map(note=>({...note,paper:colored}))));status.textContent='';}
       catch{status.textContent='Could not save notes on this device.';}
     }
     const add=document.createElement('button');
@@ -4792,7 +5465,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     add.setAttribute('aria-label',add.title);add.textContent='+';
     function draw(note){
       const card=document.createElement('article');
-      card.innerHTML='<nav aria-label="Sticky note controls"><slot></slot><button type="button" title="Delete note" aria-label="Delete note">×</button></nav><textarea placeholder="Notes:" aria-label="Sticky note"></textarea>';
+      card.innerHTML='<nav aria-label="Sticky note controls"><button type="button" title="Delete note" aria-label="Delete note">×</button></nav><textarea placeholder="Notes:" aria-label="Sticky note"></textarea>';
       const remove=card.querySelector('button'),field=card.querySelector('textarea');
       field.value=note.text;
       field.oninput=()=>{note.text=field.value;save();};
@@ -4804,7 +5477,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         const b=document.createElement('button');
         b.type='button';b.title=b.dataset.color=name;b.setAttribute('aria-label',name);
         b.innerHTML='<i></i>';b.style.setProperty('--tone',tone);
-        b.onclick=()=>{paint(name);save();};card.querySelector('slot').before(b);
+        b.onclick=()=>{paint(name);save();};remove.before(b);
       }
       paint(Object.hasOwn(colors,note.color)?note.color:'Yellow');
       remove.onclick=()=>{
@@ -4823,7 +5496,9 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     };
   }
 
-  const boardLabels={stickies:'Sticky Notes',plan:"ToDo",calendar:'Schedule & Timesheet',
+  const writingPads=['stickies','plan'];
+  const adjacentPads=order=>Math.abs(order.indexOf('stickies')-order.indexOf('plan'))===1;
+  const boardLabels={stickies:'Notes',plan:"ToDo",calendar:'Schedule & Timesheet',
     processing:'Client Processing',income:'Income',activity:'Financial Overview',
     reports:'Project reports',photos:'Photos',portals:'Portals',toolbox:'Toolbox'};
   // Toolbox and Portals start folded on every launch. Keep an explicit
@@ -4882,7 +5557,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     home.querySelector('.operator-mast').after(stack);
     let mobileTodo=pref.mobileTodo===true,agendaOpen=pref.agendaOpen!==false;
     const agendaToggle=rail.querySelector('[data-agenda-toggle]'),agendaList=rail.querySelector('.op-agenda-items');
-    const headers={stickies:'.sticky-paper',activity:'.op-activity-title',plan:'.plan-head h3',calendar:'.cal-header h2',income:'.rv-title h3'};
+    const headers={stickies:'.plan-head h3',activity:'.op-activity-title',plan:'.plan-head h3',calendar:'.cal-header h2',income:'.rv-title h3'};
     for(const id of ids){
       const node=nodes[id],box=document.createElement('div');
       box.className='op-block';
@@ -4890,11 +5565,16 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       node.querySelector('.op-fold')?.remove();
       const head=node.querySelector(headers[id]||'.inline-title')||node;
       head.insertAdjacentHTML('afterbegin',`<button type="button" class="op-fold" aria-expanded="true" title="Collapse ${boardLabels[id]}" aria-label="Collapse ${boardLabels[id]}"></button>`);
-      box.innerHTML=`<button type="button" class="op-restore" aria-expanded="false">${boardLabels[id]}</button>`;
+      box.innerHTML=`<button type="button" class="op-restore" aria-expanded="false">${id==='stickies'?notesLabel:boardLabels[id]}</button>`;
       box.append(node);
       cards[id]=box;
       const fold=node.querySelector('.op-fold'),restore=box.firstElementChild;
-      if(fold)fold.onclick=()=>{setOpen(id,false);restore.focus({preventScroll:true});};
+      if(writingPads.includes(id))bindPadHeader(head.parentElement,fold);
+      if(fold)fold.onclick=()=>{
+        setOpen(id,false);
+        const target=id==='plan'&&!restore.offsetWidth?cards.stickies.firstElementChild:restore;
+        target.focus({preventScroll:true});
+      };
       restore.onclick=()=>{setOpen(id,true);fold?.focus({preventScroll:true});};
     }
     const todoOpen=()=>todo.offsetWidth?rail.dataset.expanded==='true':!shell.classList.contains('bc-collapsed');
@@ -4904,10 +5584,12 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       if(!shell._setDirectoryOpen&&showTodo!==null)shell.classList.toggle('bc-collapsed',!showTodo);
     };
     function arrange(save=true){
+      const row=adjacentPads(order)&&closed.has('stickies')===closed.has('plan');
       order.forEach((id,i)=>{
         const box=cards[id],off=closed.has(id);
         if(stack.children[i]!==box)stack.insertBefore(box,stack.children[i]||null);
         box.classList.toggle('op-closed',off);
+        box.classList.toggle('op-pad-pair',row&&writingPads.includes(id));
       });
       nodes.activity.hidden=closed.has('activity');
       shell._applyDirectory();
@@ -4922,10 +5604,15 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         catch{status('Layout changed for this visit only. Browser storage is unavailable.',true);}
       }
     }
+    function foldSections(id,open,layout,hidden){
+      const pair=writingPads.includes(id)&&adjacentPads(layout)&&pairedPads(stack);
+      const targets=pair?writingPads:[id];
+      for(const item of targets)open?hidden.delete(item):hidden.add(item);
+      return targets;
+    }
     function setOpen(id,open){
       if(id==='todo'){if(todo.offsetWidth)mobileTodo=open;else setSidebar(open);}
-      else if(open)closed.delete(id);
-      else closed.add(id);
+      else foldSections(id,open,order,closed);
       arrange();
     }
     agendaToggle.onclick=()=>{agendaOpen=!agendaOpen;arrange();};
@@ -4964,14 +5651,14 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
       if(!shell.isConnected||layoutKey()!==key)return;
       const mobile=!!todo.offsetWidth;
       const draft={key,order:order.slice(),closed:new Set(closed),todo:todoOpen()};
-      sectionLayout(draft,ids,mobile,()=>{
+      sectionLayout(draft,ids,mobile,foldSections,()=>{
         (center||el).querySelector('.ops-board')?._commitSections?.(draft);
       });
     };
     return setOpen;
   }
 
-  function sectionLayout(draft,ids,mobile,commit){
+  function sectionLayout(draft,ids,mobile,foldSections,commit){
     const {order,closed}=draft;
     const label=id=>boardLabels[id]||'Appointments & to-do list';
     const visible=id=>id==='todo'?draft.todo:!closed.has(id);
@@ -5030,8 +5717,11 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         if(id==='todo'){
           draft.todo=!draft.todo;
           if(mobile)draft.mobile=draft.todo;else draft.sidebar=draft.todo;
-        }else if(closed.has(id))closed.delete(id);else closed.add(id);
-        dirty=true;updateToggle(row);return;
+          updateToggle(row);
+        }else{
+          for(const item of foldSections(id,closed.has(id),order,closed))updateToggle(rows.get(item));
+        }
+        dirty=true;return;
       }
       const reset=b.hasAttribute('data-reset');
       if(!reset&&!b.dataset.all)return;
@@ -5397,7 +6087,7 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
 
   function preferenceKeys(){
     const suffix=S.mode+':'+(S.user?.id||'demo');
-    return [crewKey(),...['project-figures','client-activity','client-leads'].map(n=>'tagims:'+n+':v1:'+suffix),contactKey(),spendingKey(),'tagims:project-stages:v1:'+suffix,targetKey(),walkthroughKey(),eventKey(),revenueKey(),'hub-todo-items-v1-'+(localStorage.getItem('hub-operations-todo:'+scope())||'operations-'+scope()),calendarKey(),sourceKey(),calendarKey()+':mode',townKey(),planKey(),...S.data.projects.flatMap(p=>[planKey()+':job:'+p.id,'tagims:ops-stickies:v1:'+scope()+':job:'+p.id]),layoutKey(),toolboxKey(),...(S.mode==='demo'?['tagims:crew-time:v1:demo']:[])];
+    return [crewKey(),...['project-figures','client-activity','client-leads'].map(n=>'tagims:'+n+':v1:'+suffix),contactKey(),spendingKey(),'tagims:project-stages:v1:'+suffix,targetKey(),walkthroughKey(),eventKey(),revenueKey(),'hub-todo-items-v1-'+(localStorage.getItem('hub-operations-todo:'+scope())||'operations-'+scope()),calendarKey(),sourceKey(),calendarKey()+':mode',townKey(),planKey(),...S.data.projects.flatMap(p=>[planKey()+':job:'+p.id,'tagims:ops-stickies:v1:'+scope()+':job:'+p.id]),layoutKey(),toolboxKey(),...(S.mode==='demo'?['tagims:crew-time:v1:demo']:[]),expenseColorKey()];
   }
   function backupDialog(){
     const key=scope();
@@ -5461,12 +6151,13 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
         },0);
       },'Check backup');
   }
-  return {calendarLights,cashRegister,mountClientPads,mountProjectPads,finishButton,nextCheckButton,crewNames:()=>crew().map(m=>m.name).filter(Boolean),projectForecast,projectCosts,syncForecasts,renderReports,renderToday,estimateLayout,projectPanel,schedulePanel,visit,contactToggle,contactDates,openMeeting,meetingText,updateOverviews,cellFocus,restoreCell,afterSheetUpdate,actions:{backupDialog,calendarFile,visitReminder,
+  return {calendarLights,cashRegister,mountClientPads,mountProjectPads,finishButton,nextCheck,nextCheckButton,crewNames:()=>crew().map(m=>m.name).filter(Boolean),projectForecast,projectCosts,syncForecasts,renderReports,renderToday,estimateLayout,projectPanel,schedulePanel,visit,contactToggle,contactDates,openMeeting,bookProjectWalk,meetingText,updateOverviews,cellFocus,restoreCell,afterSheetUpdate,actions:{backupDialog,calendarFile,visitReminder,
     financialTable:section=>window.OpenHubFinancials?.(section),
     openChecks:()=>window.OpenHubFinancials?.('checks'),
     openBilling:id=>HubDocuments.book('all',id),
     quickInvoice:()=>HubDocuments.book('invoice'),quickPayment:id=>HubDocuments.book('receipt',id),
     viewChange:id=>HubNotices.viewChange(id),
+    editWalkBooking:id=>scheduleLead(meetingById(id)?.clientId,null,null,id),
     projectEnd,pickNextCheck,editEvent,editForecast,scheduleLead:id=>scheduleLead(id),finishWalk:id=>finishWalk(id),
     processActive,quickWalk,
     openActiveClient:id=>revealClient(id,S.data.clients.some(c=>c.id===id&&clientIsActive(c))?0:2),
@@ -5475,6 +6166,8 @@ const targetKey=()=>'tagims:collection-target:v1:'+scope();
     crewSettings:()=>settings(),visitNew:(id,b)=>plan(id,b.closest('[data-ops-type=opsToday]')?._workDay),
     visitEdit:id=>plan(null,null,id),visitDone:id=>finishVisit(id,false),visitCancel:id=>finishVisit(id,true),
     scanCosts:id=>importCosts(id,'scan'),fetchCosts:id=>importCosts(id,'gmail'),
+    spendingEntry:(_,source)=>source.closest('[data-project-context-id]')?.dataset.projectContextId?
+      newPurchase(null,source):status('Reopen the project to add an entry.',true),
     newPurchase,logLabor:id=>addCost(id,true),logCost:id=>addCost(id),voidCost,exportCosts,
     ownerProjects:()=>OpsWidgets.openBusinessSection('opsProjectWorkspace'),
     jobAssist,dayBrief,billDraft

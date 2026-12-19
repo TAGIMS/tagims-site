@@ -49,6 +49,62 @@
   const rows=t=>S.data[t].filter(r=>r.project_id===selected&&(t!=='photos'||!r.deleted_at));
   const estimate=()=>rows('estimates').sort((a,b)=>b.version-a.version)[0];
   const button=(label,action,id='')=>`<button type="button" data-action="${action}" data-id="${esc(id)}">${label}</button>`;
+  const clientDigits=value=>String(value??'').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+  function matchesClient(c,term){
+    if(!term||[c.name,c.address,c.phone,c.email].join(' ').toLowerCase().includes(term))return true;
+    const digits=/^[\d()+\s.-]+$/.test(term)&&clientDigits(term);
+    return !!digits&&clientDigits(c.phone).includes(digits);
+  }
+  const clientText=value=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase();
+  function contactConflict(next,old,rows){
+    const name=clientText(next.name),phone=clientDigits(next.phone),email=clientText(next.email);
+    const checkPhone=phone.length===10&&phone!==clientDigits(old?.phone);
+    const checkEmail=email&&email!==clientText(old?.email);
+    const checkName=name&&name!==clientText(old?.name);
+    if(!checkPhone&&!checkEmail&&!checkName)return;
+    let best;
+    for(const row of rows){
+      if(row.id===old?.id)continue;
+      const sameName=name===clientText(row.name);
+      const byPhone=checkPhone&&phone===clientDigits(row.phone);
+      const byEmail=checkEmail&&email===clientText(row.email);
+      const byName=checkName&&sameName&&(!(phone&&row.phone||email&&row.email)||
+        (next.address&&clientText(next.address)===clientText(row.address)));
+      if(!byPhone&&!byEmail&&!byName)continue;
+      const score=(byPhone?4:0)+(byEmail?4:0)+(sameName?1:0);
+      if(!best||score>best.score)best={row,score,reason:byPhone?'phone number':byEmail?'email address':'name'};
+    }
+    return best;
+  }
+  function checkClient(editor,next,old,useExisting){
+    const hit=contactConflict(next,old,S.data.clients);
+    if(!hit)return;
+    const {row,reason}=hit,owner=HubDocuments.owner();
+    const existing=editor.querySelector('[data-client-conflict]');
+    if(existing?.dataset.clientConflict===row.id&&existing.querySelector('input').checked)return;
+    editor.clearConflict?.();
+    const alert=editor.querySelector('[role=alert]'),box=document.createElement('div');
+    box.dataset.clientConflict=row.id;
+    box.innerHTML='<label class="ops-check"><input type="checkbox">Keep as separate clients</label>';
+    const clear=()=>{box.remove();alert.textContent='';editor.removeEventListener('input',reset);delete editor.clearConflict;};
+    const reset=e=>{if(!box.contains(e.target))clear();};
+    editor.clearConflict=clear;
+    editor.addEventListener('input',reset);
+    if(useExisting){
+      const pick=document.createElement('button');
+      pick.type='button';pick.textContent='Use existing client';
+      pick.onclick=()=>{
+        if(owner!==HubDocuments.owner()||!S.data.clients.some(c=>c.id===row.id)){clear();return;}
+        clear();useExisting(row);
+      };
+      box.prepend(pick);
+    }
+    alert.after(box);
+    box.querySelector('button,input').focus({preventScroll:true});
+    requestAnimationFrame(()=>{if(box.isConnected)box.scrollIntoView({block:'center',inline:'nearest'});});
+    const list=clientIsLead(row)?'Leads':clientIsActive(row)?'Active clients':'Archive';
+    throw Error('Possible duplicate in '+list+'. '+row.name+' has this '+reason+'.');
+  }
   function phoneDisplay(value){let digits=String(value??'').replace(/\D/g,'');if(digits.length===11&&digits[0]==='1')digits=digits.slice(1);digits=digits.slice(0,10);if(!digits)return '';if(digits.length<3)return `(${digits}`;if(digits.length===3)return `(${digits})`;if(digits.length<=6)return `(${digits.slice(0,3)}) ${digits.slice(3)}`;return `(${digits.slice(0,3)}) ${digits.slice(3,6)}-${digits.slice(6)}`;}
   function displayAddress(value){const text=String(value??'').replace(/\r\n?/g,'\n').trim();if(!text||text.includes('\n'))return text;const parts=text.split(/\s*,\s*/).filter(Boolean);if(parts.length<3)return text;const zipOnly=/^\d{5}(?:-\d{4})?$/;const stateOnly=/^(?:[A-Z]{2}|[A-Za-z]{2,})$/;const placeStart=zipOnly.test(parts.at(-1))&&stateOnly.test(parts.at(-2))?parts.length-3:parts.length-2;return `${parts.slice(0,placeStart).join(', ')}\n${parts.slice(placeStart).join(', ')}`;}
   function addressParts(value){const text=String(value??'').replace(/\r\n?/g,'\n').trim();if(!text)return {street:'',city:'',state:'',zip:''};const lines=text.split('\n').map(x=>x.trim()).filter(Boolean);if(lines.length===1){const match=lines[0].match(/^(.*?)\s+([^,]+),\s*([A-Za-z]{2}|[A-Za-z]{4,})\s+(\d{5}(?:-\d{4})?)$/);if(match)return {street:match[1],city:match[2],state:match[3],zip:match[4]};}const street=lines.shift()||'';const locality=lines.join(', ')||'';const match=locality.match(/^(.*?)[,\s]+([A-Za-z]{2}|[A-Za-z]{4,})\s+(\d{5}(?:-\d{4})?)$/);if(match)return {street,city:match[1].replace(/,$/,''),state:match[2],zip:match[3]};const parts=locality.split(/\s*,\s*/).filter(Boolean);if(parts.length>=3)return {street,city:parts[0],state:parts[1],zip:parts.slice(2).join(', ')};return {street,city:locality,state:'',zip:''};}
@@ -104,7 +160,12 @@
         if(owner!==HubDocuments.owner())throw Error('Reopen this form in the current account.');
         const {street,city,state,zip,classification,...client}=f;
         const address=[street.trim(),[city.trim(),[state.trim(),zip.trim()].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join('\n');
-        const saved=await S.save('clients',{...c,...client,address,name:D.required(f.name,'Client name')});
+        const next={...c,...client,address,name:D.required(f.name,'Client name')};
+        checkClient(editor,next,c,c.id?null:row=>{
+          editor.close();
+          revealClient(row.id,clientIsLead(row)?1:clientIsActive(row)?0:2);
+        });
+        const saved=await S.save('clients',next);
         if(!c.id&&owner===HubDocuments.owner())revealClient(saved.id,classify(saved.id,classification));
       });
     editor.classList.add('bc-client-editor');
@@ -150,14 +211,25 @@
     const el=dialog('Create project',`${quote?`<p>Link estimate #${esc(quote.number)} to this new project.</p>`:''}<label>Client<input name="client_search" type="text" list="ops-project-client-list" autocomplete="off" placeholder="Start typing a client name" value="${esc(selectedClient?.name||'')}"></label><datalist id="ops-project-client-list">${clientOptions}</datalist><input type="hidden" name="client_id" value="${esc(clientId)}"><button type="button" data-new-project-client-toggle>Add new client</button><div data-new-client hidden>${input('client','Client name','','text',true)}${input('phone','Phone','','tel')}${input('email','Email','','email')}</div>${input('name','Project name','','text',true)}${input('address','Property address')}${input('walkthrough','Walkthrough date (optional)','','date')}<p class="ops-muted">Choose an existing client from the suggestions, or add a new client.</p>`,async f=>{
       let id=f.client_id||createdClientId;
       if(quote&&(owner!==HubDocuments.owner()||id!==quote.clientId))throw Error('Reopen the client.');
-      if(!id){if(!creatingClient)throw new Error('Choose a client from the suggestions or select Add new client.');id=createdClientId=(await S.save('clients',{name:D.required(f.client,'Client name'),phone:f.phone,email:f.email,address:f.address})).id;classify(id,'active');}
-      const p=await S.save('projects',{client_id:id,name:D.required(f.name,'Project name'),address:f.address,status:'walkthrough',next_action_due:f.walkthrough||null});
+      if(!id){if(!creatingClient)throw new Error('Choose a client from the suggestions or select Add new client.');const next={name:D.required(f.client,'Client name'),phone:f.phone,email:f.email,address:f.address};
+        checkClient(el,next,null,row=>{
+          search.value=row.name;
+          setNewClientMode(false);
+          clientIdField.value=row.id;search.setCustomValidity('');
+          if(!address.value)address.value=suggested=propertyAddress(row);
+        });
+        id=createdClientId=(await S.save('clients',next)).id;classify(id,'active');
+      }
+      const p=await S.save('projects',{client_id:id,name:D.required(f.name,'Project name'),address:f.address,status:'walkthrough',next_action_due:f.walkthrough||null,
+        ...(f.walkthrough?{next_action:'Walkthrough scheduled'}:{})});
       let warning='';
-      if(quote)try{await HubDocuments.linkQuote(owner,quote,p);}catch(err){warning='Project created. Check the estimate link before retrying. '+err.message;}
+      if(f.walkthrough)try{desk.bookProjectWalk(owner,p,f.walkthrough);}
+      catch{warning='Project created. The walkthrough could not be added to Schedule. Check the calendar before rebooking. ';}
+      if(quote)try{await HubDocuments.linkQuote(owner,quote,p);}catch(err){warning+='Project created. Check the estimate link before retrying. '+err.message;}
       expandedProject=p.id;portalFocus='overview';choose(p.id);setTimeout(()=>{actions.openProject(p.id);if(warning)status(warning,true);},0);
     },'Create project');
     const search=el.querySelector('[name=client_search]'),clientIdField=el.querySelector('[name=client_id]'),fields=el.querySelector('[data-new-client]'),toggle=el.querySelector('[data-new-project-client-toggle]'),address=el.querySelector('[name=address]');const propertyAddress=c=>String(c?.address||'').trim().replace(/\s*\r?\n\s*/g,', ');let suggested=propertyAddress(selectedClient);
-    const setNewClientMode=enabled=>{creatingClient=enabled;fields.hidden=!enabled;search.disabled=enabled;toggle.textContent=enabled?'Choose existing client':'Add new client';fields.querySelectorAll('input').forEach(i=>i.disabled=!enabled);if(enabled){fields.querySelector('[name=client]').value=search.value.trim();search.value='';clientIdField.value='';if(address.value===suggested)address.value='';suggested='';}else{fields.querySelectorAll('input').forEach(i=>i.value='');update();}};
+    const setNewClientMode=enabled=>{el.clearConflict?.();creatingClient=enabled;fields.hidden=!enabled;search.disabled=enabled;toggle.textContent=enabled?'Choose existing client':'Add new client';fields.querySelectorAll('input').forEach(i=>i.disabled=!enabled);if(enabled){fields.querySelector('[name=client]').value=search.value.trim();search.value='';clientIdField.value='';if(address.value===suggested)address.value='';suggested='';}else{fields.querySelectorAll('input').forEach(i=>i.value='');update();}};
     const update=()=>{const matches=S.data.clients.filter(c=>c.name.trim().toLocaleLowerCase()===search.value.trim().toLocaleLowerCase());const c=matches.find(row=>row.id===clientId)||(matches.length===1?matches[0]:null);clientIdField.value=c?.id||'';search.setCustomValidity(!creatingClient&&!c&&matches.length>1?'More than one client has this name. Start the project from the correct client profile.':'');fields.hidden=!creatingClient;fields.querySelectorAll('input').forEach(i=>i.disabled=!creatingClient);if(c&&(!address.value||address.value===suggested)){suggested=propertyAddress(c);address.value=suggested;}else if(!c&&address.value===suggested){suggested='';address.value='';}};
     search.addEventListener('input',update);search.addEventListener('change',update);toggle.addEventListener('click',()=>setNewClientMode(!creatingClient));update();
     if(quote){search.readOnly=true;toggle.hidden=true;el.querySelector('[name=name]').value=quote.project||'';}
@@ -300,7 +372,7 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     const panels=body.querySelectorAll('.ops-tasks,.ops-scroller,.bc-directory,.bc-profile,.jd-directory,.jd-detail');
     return panels.length?[...panels].slice(0,2):[body];
   }
-  const desk=OpsOwnerDesk({glide,S,D,esc,button,input,area,dialog,status,refresh,ledger,jobInfo,businessDate,dueLabel,clientIsLead,clientIsActive,revealClient,phoneDisplay,attachDivider,renderPanel:render,disposePanel:dispose,syncFinancials:()=>portal?.syncFinancials()});
+  const desk=OpsOwnerDesk({glide,S,D,esc,button,input,area,dialog,status,refresh,ledger,jobInfo,businessDate,dueLabel,clientIsLead,clientIsActive,revealClient,phoneDisplay,matchesClient,attachDivider,renderPanel:render,disposePanel:dispose,syncFinancials:()=>portal?.syncFinancials()});
   function renderJobs(el){
     const center=el.closest('.ops-business-center');
     const identity=S.mode+':'+(S.user?.id||'');
@@ -1197,8 +1269,7 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     const flags=clientLeads(),activeFlags=clientActivity(),unreached=S.data.clients.filter(c=>flags[c.id]&&!dates[c.id]).length;
     const archivedCount=S.data.clients.filter(c=>!activeFlags[c.id]&&!flags[c.id]).length;
     const all=visibleClients(type,activeFlags,flags),query=el._query||'',term=query.trim().toLowerCase();
-    const list=all.filter(c=>[c.name,c.address,c.phone,c.email].join(' ').toLowerCase().includes(term)||
-      (/^[\d()+ .-]+$/.test(term)&&term.replace(/\D/g,'')&&String(c.phone||'').replace(/\D/g,'').includes(term.replace(/\D/g,''))));
+    const list=all.filter(c=>matchesClient(c,term));
     const c=list.find(x=>x.id===expandedClient)||list[0];
     const same=c&&old?.dataset.profile===c.id;
     const showNotes=same&&!!old.querySelector('.client-pads .client-pad:not([hidden])');
@@ -1513,7 +1584,7 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
         ${figure(t.remaining<0?'Credit':'Balance',t.remaining==null?null:Math.abs(t.remaining))}
       </span>`:'';
       const destinations=[['estimates','Estimates'],['materials','Materials'],['invoices','Invoices'],['changes','Change orders'],['payments','Payments'],['receipts','Receipts']];
-      if(S.mode==='demo'||p.owner_id===S.user?.id)destinations.push(['report','Expense Log']);
+      if(S.mode==='demo'||p.owner_id===S.user?.id)destinations.push(['report','Report']);
       return `<article class="bc-job client-bill" data-project-context-id="${pid}" tabindex="-1" aria-label="${esc(p.name)}">
         <button type="button" class="client-project-top project-blueprint" data-action="portalTool" data-id="overview:${pid}" aria-label="Open project ${esc(p.name)}">
           ${toteDrawing}
@@ -1981,7 +2052,7 @@ const progressKey=()=>'tagims:project-stages:v1:'+S.mode+':'+(S.user?.id||'demo'
     editField:id=>fieldForm(S.data.field_items.find(x=>x.id===id)),editItem:id=>estimateItem(S.data.estimate_items.find(x=>x.id===id)),editPhoto:id=>photoEdit(S.data.photos.find(x=>x.id===id)),
     approvePhoto:id=>{const p=S.data.photos.find(x=>x.id===id);dialog(p.website_public?'Revoke website approval':'Approve for website','<p>Confirm this photo has permission for public use and contains no private information.</p>',()=>S.publication(p,!p.website_public),'Confirm');},
     scope:()=>{const e=estimate();dialog('Scope and assumptions',area('notes','Shared scope, exclusions, and qualifications',e.notes)+input('duration','Estimated duration',OpsWorkflow.duration(e.notes)?.label||'')+`<label class="ops-check"><input name="confirmed" type="checkbox" ${e.scope_confirmed?'checked':''}> The owner has confirmed the proposed scope and material assumptions.</label>`,f=>S.save('estimates',{...e,notes:OpsWorkflow.withDuration(f.notes,f.duration),scope_confirmed:f.confirmed==='on'}));},
-    contact:()=>{const p=project(),c=S.data.clients.find(x=>x.id===p.client_id);if(!c)throw new Error('Only the project owner can edit client records.');dialog('Project and client details',input('name','Project name',p.name,'text',true)+input('address','Property address',p.address)+input('client_name','Client name',c.name,'text',true)+input('phone','Phone',c.phone,'tel')+input('email','Email',c.email,'email')+`<label>Stage<select name="status">${options(['lead','walkthrough','estimating','review','active','complete','archived'].map(x=>[x,stageNames[x]]),p.status)}</select></label>`,async f=>{await S.save('clients',{...c,name:f.client_name,phone:f.phone,email:f.email});await S.save('projects',{...p,name:f.name,address:f.address,status:f.status});});},
+    contact:()=>{const p=project(),c=S.data.clients.find(x=>x.id===p.client_id);if(!c)throw new Error('Only the project owner can edit client records.');const editor=dialog('Project and client details',input('name','Project name',p.name,'text',true)+input('address','Property address',p.address)+input('client_name','Client name',c.name,'text',true)+input('phone','Phone',c.phone,'tel')+input('email','Email',c.email,'email')+`<label>Stage<select name="status">${options(['lead','walkthrough','estimating','review','active','complete','archived'].map(x=>[x,stageNames[x]]),p.status)}</select></label>`,async f=>{const next={...c,name:f.client_name,phone:f.phone,email:f.email};checkClient(editor,next,c);await S.save('clients',next);await S.save('projects',{...p,name:f.name,address:f.address,status:f.status});});},
     team:id=>{
       const job=S.data.projects.find(p=>p.id===(id||selected));
       if(!job)throw Error('Open a project to assign an employee.');

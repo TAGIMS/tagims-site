@@ -268,6 +268,28 @@
   async function ledgerTransaction(fn){if(mode!=='demo')throw new Error('Project ledger changes are local-only for now.');let failure;await local(store=>{const r=store.getAll();r.onsuccess=()=>{try{fn(store,r.result);}catch(e){failure=e;store.transaction.abort();}};}).catch(e=>{throw failure||e;});await changed();}
   function cents(n,signed=false){if(!Number.isSafeInteger(n)||Math.abs(n)>999999999999||(!signed&&n<0))throw new Error('Enter a valid amount.');return n;}
   function ledgerDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)throw new Error('Enter a valid date.');}
+  // Older demo payments live in the operations ledger, separate from receipts.
+  // Keep the original row and a correction history. General ledger writes remain blocked.
+  async function correctProjectPayment(original,{date,amount_cents,kind,reference}){
+    ledgerDate(date);cents(amount_cents);
+    const now=new Date(),today=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    if(date>today||!amount_cents||!['deposit','payment','final'].includes(kind))
+      throw Error('Check the payment date, type and amount.');
+    reference=OpsDomain.required(reference,'Reference');
+    await ledgerTransaction((store,all)=>{
+      const saved=all.find(r=>r._table==='payments'&&r.id===original.id);
+      if(mode!=='demo'||!saved||!all.some(p=>p._table==='projects'&&p.id===saved.project_id)||
+          ['project_id','created_at','revision','date','amount_cents','kind','reference'].some(k=>saved[k]!==original[k]))
+        throw Error('The payment changed. Reopen Payments.');
+      const remaining=window.OpsWidgets?.projectTotals(saved.project_id).remaining;
+      if(amount_cents>saved.amount_cents&&remaining!=null&&amount_cents-saved.amount_cents>remaining)
+        throw Error('This would exceed the project total.');
+      const before={date:saved.date,amount_cents:saved.amount_cents,kind:saved.kind,reference:saved.reference};
+      const updated=now.toISOString();
+      store.put({...saved,date,amount_cents,kind,reference,updated,revision:(saved.revision||0)+1,
+        corrections:[...(saved.corrections||[]),{at:updated,by:'demo',before}]});
+    });
+  }
   async function appendProjectRecord(kind,record){
     const r={...record,id:crypto.randomUUID(),created_at:new Date().toISOString(),owner_id:'demo-owner'};
     const append=(store,all)=>{
@@ -335,7 +357,7 @@
     if(mode!=='cloud')throw new Error('Sign in to your shared photo library first.');
     return request('/functions/v1/pcolahome-dev-gallery',{method:'POST',body:JSON.stringify({target:'pcolahome-development',action:'remove',photoId:photo.id})});
   }
-  window.OpsStore={get businessFirstName(){return firstName();},get mode(){return mode;},get user(){return session?.user;},get data(){return data;},on(fn){listeners.add(fn);return()=>listeners.delete(fn);},reload,save,deleteClient,upload,portalRequest:body=>request('/functions/v1/pcolahome-dev-portal',{method:'POST',body:JSON.stringify(body)}),publishDevPhoto,readDevGallery,removeDevPhoto,assignPhoto,image,thumbnail,review,publication,exportBackup,backupWorkspace,checkWorkspace,restoreWorkspace,refreshWorkspace:changed,reorderPipeline,organizePhotos,canTrashPhoto,setPhotoTrash,appendProjectRecord,projectBudget,reorderProjects,
+  window.OpsStore={get businessFirstName(){return firstName();},get mode(){return mode;},get user(){return session?.user;},get data(){return data;},on(fn){listeners.add(fn);return()=>listeners.delete(fn);},reload,save,deleteClient,upload,portalRequest:body=>request('/functions/v1/pcolahome-dev-portal',{method:'POST',body:JSON.stringify(body)}),publishDevPhoto,readDevGallery,removeDevPhoto,assignPhoto,image,thumbnail,review,publication,exportBackup,backupWorkspace,checkWorkspace,restoreWorkspace,refreshWorkspace:changed,reorderPipeline,organizePhotos,canTrashPhoto,setPhotoTrash,appendProjectRecord,correctProjectPayment,projectBudget,reorderProjects,
     async dotAccount(p){
       const owner=session?.user?.id,epoch=authEpoch;
       if(crewPortal||mode!=='cloud'||!owner||session.user.is_anonymous)throw Error('Sign in to manage DOT.');
