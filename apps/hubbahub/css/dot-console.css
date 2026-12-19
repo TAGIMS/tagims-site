@@ -100,3 +100,10 @@ footer {justify-content:flex-end}
   body {padding-inline:10px}
   main {border-radius:20px}
 }
+
+#enter-hub{
+  display:flex;align-items:center;justify-content:center;min-height:48px;margin:16px 0;
+  text-decoration:none;border-radius:12px;color:#112c39;background:var(--mint);font-weight:700
+}
+#enter-hub:hover{filter:brightness(1.08)}
+@media(max-width:390px){.identity img{width:42px}.identity h1{font-size:21px}#lock{font-size:13px}}

@@ -9,9 +9,9 @@ const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.par
 const cents=value=>{const s=String(value??'').trim().replace(/[$,\s]/g,'');if(!/^\d+(?:\.\d{1,2})?$/.test(s))throw Error('Enter an amount with up to two decimal places.');const [a,b='']=s.split('.'),n=Number(a)*100+Number(b.padEnd(2,'0'));if(!Number.isSafeInteger(n)||n>1e11)throw Error('Amount is too large.');return n;};
 const total=inv=>inv.items.reduce((n,i)=>n+i.amount,0)+inv.tax-inv.discount;
 let dbPromise,pdfPromise;
-function db(){return dbPromise??=new Promise((resolve,reject)=>{const r=indexedDB.open('hub-document-ledger-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('records',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>{dbPromise=null;reject(r.error);};});}
-async function read(){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('records'),r=t.objectStore('records').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function mutate(scope,fn,{noticesOnly=false,quiet=false}={}){const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('records','readwrite'),s=t.objectStore('records'),r=s.getAll();let result,error;r.onsuccess=()=>{try{if(owner()!==scope)throw Error('Account changed. Reopen this section.');result=fn(r.result.filter(x=>x.owner===scope),record=>s.put({...record,owner:scope}));}catch(e){error=e;t.abort();}};t.oncomplete=()=>{if(!noticesOnly&&!quiet)window.dispatchEvent(new Event('hub-documents-changed'));resolve(result);};
+function db(){if(OpsStore.isEnVitro)throw Error('This device cannot access the owner ledger.');return dbPromise??=new Promise((resolve,reject)=>{const r=indexedDB.open('hub-document-ledger-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('records',{keyPath:'id'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>{dbPromise=null;reject(r.error);};});}
+async function read(){if(OpsStore.isEnVitro)return OpsStore.documents();const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('records'),r=t.objectStore('records').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+async function mutate(scope,fn,{noticesOnly=false,quiet=false}={}){if(OpsStore.isEnVitro)return OpsStore.writeDocuments(scope,fn,{noticesOnly,quiet});const d=await db();return new Promise((resolve,reject)=>{const t=d.transaction('records','readwrite'),s=t.objectStore('records'),r=s.getAll();let result,error;r.onsuccess=()=>{try{if(owner()!==scope)throw Error('Account changed. Reopen this section.');result=fn(r.result.filter(x=>x.owner===scope),record=>s.put({...record,owner:scope}));}catch(e){error=e;t.abort();}};t.oncomplete=()=>{if(!noticesOnly&&!quiet)window.dispatchEvent(new Event('hub-documents-changed'));resolve(result);};
 // A request error may arrive before the transaction error is available.
 t.onerror=event=>{error ||= event.target?.error;};
 t.onabort=()=>{
@@ -195,11 +195,11 @@ function documentView(row,rows){
 }
 async function list(scope=owner()){
 let rows=(await read()).filter(r=>r.owner===scope);
-if(rows.some(needsReceiptNumber)){
+if(!OpsStore.isEnVitro&&rows.some(needsReceiptNumber)){
   await mutate(scope,numberReceipts);
   rows=(await read()).filter(r=>r.owner===scope);
 }
-if(rows.some(r=>r.type==='invoice'&&draftRepair(r,rows.find(e=>e.id===r.estimateId)))){
+if(!OpsStore.isEnVitro&&rows.some(r=>r.type==='invoice'&&draftRepair(r,rows.find(e=>e.id===r.estimateId)))){
 await mutate(scope,(current,put)=>{for(const inv of current.filter(r=>r.type==='invoice')){const repaired=draftRepair(inv,current.find(e=>e.id===inv.estimateId));if(repaired)put(repaired);}});
 rows=(await read()).filter(r=>r.owner===scope);
 }return applyCredits(rows).map(row=>documentView(row,rows));
@@ -1896,6 +1896,7 @@ async function removeDocument(id,scope=owner(),projectId){const document=await g
       return new Blob([parts.join('\r\n')],{type:'message/rfc822'});
     }
     async function compose(row,scope=docs.owner()){
+      if(OpsStore.isEnVitro)throw Error('Client messaging requires the owner.');
       if(scope!==docs.owner()||!types[row.type]||(row.type==='invoice'&&row.status==='draft'))return;
       const person=isSolo(row)?{}:client(row),job=project(row),key=version(row),documentName=title(row);
       const info=row.invoice||row.parsed||row;

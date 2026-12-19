@@ -1,10 +1,14 @@
-// This restricted workspace never uses the owner's Hub session. Typed
-// credentials stay in memory. Only explicit browser pairing uses local storage.
+// This restricted workspace never uses the owner's Hub session. Only explicit
+// browser pairing uses local storage. A login upgraded by its owner can hand
+// its credential to the standard workspace in the same tab, once.
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
   const key = 'hub-dot-browser-v1';
+  const tabKey = 'hub-dot-tab-v1';
   const pairing = location.hash === '#pair';
+  const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  $('enter-hub').href = local ? './HUB_18.0.html?envitro=1' : './?envitro=1';
   const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
   const profileWarning = 'Use a separate browser profile. Keep your Hub sign-in and local demo in your usual profile.';
   const areas = {
@@ -26,9 +30,10 @@
   let area, records, revision, editing;
 
   function dedicated(){
-    return window.self === window.top && [localStorage,sessionStorage].every(s =>
-      s.getItem('tagims-ops-session') === null &&
-      s.getItem('tagims-ops-workspace') !== 'demo' && s.getItem('tagims-ops-demo') !== 'true');
+    return window.self === window.top && [localStorage,sessionStorage].every(s => [
+      'tagims-ops-session','tagims-ops-workspace','tagims-ops-demo','hub-finance-owner-session',
+      'hub-financial-bound-owner','hub152:hub-financial-dashboard-v1'
+    ].every(k => s.getItem(k) === null));
   }
   function notice(message = '', error = false){
     $('notice').toggleAttribute('data-error',error);
@@ -56,6 +61,8 @@
     clearTimeout(timer);
     busy(false);
     expires = 0;
+    $('enter-hub').hidden = true;
+    $('enter-hub').onclick = null;
     clearRecords();
     $('lock').hidden = $('workspace').hidden = true;
     if (!pairing) secret = null;
@@ -66,6 +73,7 @@
     notice(message,error);
   }
   function block(message){
+    $('enter-hub').hidden = true;
     secret = null;
     $('fingerprint').textContent = '';
     lock(message,true);
@@ -82,7 +90,7 @@
   function checkExpiry(){
     clearTimeout(timer);
     if (expires <= Date.now()){
-      lock('DOT access expired. Ask the owner to renew access.',true);
+      lock('EnVitro access expired. Ask the owner to renew access.',true);
       return false;
     }
     timer = setTimeout(checkExpiry,Math.min(expires - Date.now(),2147483647));
@@ -95,7 +103,25 @@
     }
     try {
       if (!dedicated()) return block(profileWarning);
-      if (!pairing) return lock('');
+      sessionStorage.removeItem(tabKey);
+      if (!pairing) {
+        const paired = /^[a-f0-9]{64}$/.test(localStorage.getItem(key)||'');
+        lock(location.hash === '#locked' ? 'Workspace closed. Check access before reopening.' : '');
+        if (paired) {
+          $('login').hidden = true;
+          $('screen-name').textContent = 'Paired browser';
+          $('enter-hub').hidden = false;
+          $('enter-hub').href = './dot.html#pair';
+          // A fragment change alone does not initialize the pairing screen.
+          $('enter-hub').onclick = event => {
+            event.preventDefault();
+            location.hash = 'pair';
+            location.reload();
+          };
+          $('enter-hub').textContent = 'Check paired access';
+        }
+        return;
+      }
       const pair = () => {
         if (!dedicated()) return;
         let saved = localStorage.getItem(key);
@@ -107,7 +133,7 @@
       };
       const saved = navigator.locks ? await navigator.locks.request(key,pair) : pair();
       if (!saved) return block(profileWarning);
-      if (!/^[a-f0-9]{64}$/.test(saved)) return block('The saved pairing is invalid. Use a new browser profile for DOT.');
+      if (!/^[a-f0-9]{64}$/.test(saved)) return block('The saved pairing is invalid. Use a new browser profile for EnVitro.');
       const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(saved));
       secret = saved;
       if (!checkProfile()) return;
@@ -116,7 +142,7 @@
     } catch { block('Check browser storage settings and reload.'); }
   }
 
-  // No background reads or automatic write retries. Every operation has its own audit entry.
+  // No background reads or automatic write retries. The server logs saved changes.
   async function request(p){
     if (sending || !checkProfile() || (p.action !== 'status' && !checkExpiry())) return;
     const run = epoch;
@@ -132,7 +158,7 @@
       const result = await response.json();
       if (run !== epoch || !checkProfile() || (p.action !== 'status' && !checkExpiry())) return;
       if (!response.ok || result?.ok !== true){
-        const reason = result?.code==='PGRST202' ? 'The Hub database update is pending. DOT has no access yet.' : typeof result?.error === 'string' && !result.error.includes(secret)
+        const reason = result?.code==='PGRST202' ? 'The Hub database update is pending. EnVitro has no access yet.' : typeof result?.error === 'string' && !result.error.includes(secret)
           ? result.error.slice(0,350) : 'Could not verify access. Check the connection and try again.';
         lock(!pairing && p.action==='status' ? 'Sign-in failed. Check the login or contact the owner.' : reason,true);
         return;
@@ -156,7 +182,7 @@
     if (sending || pairing || $('login').hidden) return;
     const pass = $('password').value.trim();
     $('password').value = '';
-    if ($('username').value.trim().toLowerCase() !== 'dot' || !/^[0-9a-f]{64}$/.test(pass)) {
+    if (!['envitro','dot'].includes($('username').value.trim().toLowerCase()) || !/^[0-9a-f]{64}$/.test(pass)) {
       lock('Sign-in failed. Check the login or contact the owner.',true);
       return;
     }
@@ -175,6 +201,33 @@
     });
     $('login').hidden = $('pair').hidden = true;
     $('screen-name').textContent = 'Workspace';
+    if (result.standard === true) {
+      if (typeof result.can_write !== 'boolean') return lock('Cannot verify permissions. Ask the owner to check access.',true);
+      if (!pairing) {
+        // A previously issued basic login may have been upgraded by its owner.
+        $('enter-hub').onclick = event => {
+          event.preventDefault();
+          if (!checkProfile() || !checkExpiry()) return;
+          try {
+            if (localStorage.getItem(key) !== null) return block(profileWarning);
+            sessionStorage.setItem(tabKey,secret);
+            location.replace($('enter-hub').href);
+          } catch {
+            try { sessionStorage.removeItem(tabKey); } catch {}
+            block('Could not open the Hub in this tab.');
+          }
+        };
+      }
+      $('enter-hub').hidden = false;
+      $('lock').hidden = false;
+      $('lock').textContent = pairing ? 'Close' : 'Sign out';
+      notice(result.can_write ? 'Edits enabled. The owner can review saved changes.' :
+        'View only. The owner must enable edits before you can save changes.');
+      $('enter-hub').focus();
+      return;
+    }
+    if (result.standard !== undefined && result.standard !== false) return lock('Could not confirm access.',true);
+    $('lock').textContent = pairing ? 'Close' : 'Sign out';
     $('lock').hidden = $('workspace').hidden = false;
     notice('Connected. Choose what to read.');
     $('areas').firstElementChild.focus();

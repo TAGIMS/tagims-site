@@ -150,5 +150,18 @@
     window.dispatchEvent(new Event('hub-documents-changed'));
     return true;
   }
-  window.HubSyncRecords=Object.freeze({read,apply});
+  if(OpsStore.isEnVitro){
+    window.HubSyncRecords=Object.freeze({
+      async pack(record,uid){
+        const scope=account(uid);
+        validate(record,record.id,scope);
+        return pack(record,scope);
+      },
+      unpack(record,id,uid){
+        const scope=account(uid);
+        validate(record,id,scope);
+        return walk(record,scope,'restore');
+      }
+    });
+  }else window.HubSyncRecords=Object.freeze({read,apply});
 })();

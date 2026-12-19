@@ -5,20 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://*.supabase.co; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://pqaucwuuegebngkrybbx.supabase.co/rest/v1/rpc/hub_dot_request; form-action 'none'; object-src 'none'">
   <title>Sign in · Business Center</title>
-  <link rel="stylesheet" href="css/dot-console.css?v=d113c59b4abb">
+  <link rel="stylesheet" href="css/dot-console.css?v=05f056f3130d">
   <script src="business/config.js?v=bdd1acca7c1c" defer></script>
-  <script src="business/dot-console.js?v=9809b372af2f" defer></script>
+  <script src="business/dot-console.js?v=e4840a812d5d" defer></script>
 </head>
 <body>
   <main>
     <header class="identity">
-      <div><p class="overline">Business Center</p><h1 id="screen-name">Sign in</h1></div>
+      <img src="assets/envitro.svg?v=7b4fd921eda0" width="64" height="64" alt="">
+      <div><p class="overline">EnVitro</p><h1 id="screen-name">Sign in</h1></div>
       <button id="lock" hidden>Sign out</button>
     </header>
     <noscript>Turn on JavaScript to sign in.</noscript>
     <p id="notice" role="status" aria-live="polite"></p>
+    <a id="enter-hub" href="./?envitro=1" hidden>Open standard Hub</a>
     <form id="login" hidden autocomplete="off" method="post">
       <p><label>Username<input type="text" id="username" autocomplete="off" autocapitalize="none" spellcheck="false" required></label></p>
       <p><label>Password<input type="password" id="password" autocomplete="off" autocapitalize="none" spellcheck="false" required></label></p>
@@ -39,7 +41,7 @@
     </section>
     <section id="workspace" hidden aria-labelledby="workspace-title">
       <div class="row"><h2 id="workspace-title">Hub records</h2><span id="expiry"></span></div>
-      <p>The owner can review each read and change in the activity log.</p>
+      <p>Saved changes appear in the owner's audit log.</p>
       <div id="areas" role="group" aria-label="Read records"></div>
       <div id="records" hidden>
         <div class="row">

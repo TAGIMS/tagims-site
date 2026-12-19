@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" role="img" aria-label="EnVitro">
+  <defs>
+    <radialGradient id="sky" cx=".4" cy=".35" r=".8"><stop stop-color="#407a8f"/><stop offset=".6" stop-color="#173c58"/><stop offset="1" stop-color="#111c38"/></radialGradient>
+    <radialGradient id="skin" cx=".32" cy=".19" r=".89"><stop stop-color="#daffb0"/><stop offset=".49" stop-color="#85d990"/><stop offset=".84" stop-color="#44a88a"/><stop offset="1" stop-color="#399087"/></radialGradient>
+    <linearGradient id="suit" x2=".2" y2="1"><stop stop-color="#ddf6ff"/><stop offset="1" stop-color="#6391b9"/></linearGradient>
+    <clipPath id="frame"><circle cx="36" cy="36" r="35"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <circle cx="36" cy="36" r="35" fill="url(#sky)"/>
+    <g fill="#f1fffc"><path d="M13 11l1 4 4 1-4 1-1 4-1-4-4-1 4-1zm48 24 1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/><circle cx="8" cy="29" r="1"/><circle cx="54" cy="10" r="1.4"/><circle cx="65" cy="26" r="1"/><circle cx="16" cy="47" r="1.4"/></g>
+    <g stroke="#102c44" stroke-width="2" stroke-linejoin="round">
+      <path fill="url(#suit)" d="M7 74Q9 55 23 54l10-1 16 1q14 2 16 20"/>
+      <ellipse cx="36" cy="55" rx="17" ry="8" fill="#effdff"/>
+      <ellipse cx="36" cy="54" rx="14" ry="6" fill="#2c5163"/>
+      <path fill="url(#skin)" d="M36 7C20 7 12 18 14 31c2 11 14 26 22 26s20-15 22-26C60 18 52 7 36 7Z"/>
+    </g>
+    <path d="M21 21q4-8 13-9" stroke="#fff" stroke-width="3" opacity=".55" fill="none" stroke-linecap="round"/>
+    <g fill="#112339"><path d="M19 29Q31 28 33 42q-12 1-14-13zm34 0Q41 28 39 42q12 1 14-13Z"/><path d="M32 47q4 2 8 0-4 5-8 0Z"/></g>
+    <g fill="#efffff"><circle cx="23.5" cy="32.5" r="1.8"/><circle cx="45.5" cy="34" r="1.8"/></g>
+    <path d="M23 61q13 7 26 0L45 74H27Z" fill="#224061"/><path d="M32 66h8v3h-8z" fill="#92f3d7"/>
+  </g>
+  <circle cx="36" cy="36" r="35" fill="none" stroke="#8ad9dc" stroke-width="1.5"/>
+</svg>

@@ -41,6 +41,14 @@ else if(name==='fin_reserve'){const a=db.accounts.find(a=>a.id===v.p_account);if
 else if(name==='fin_void_payment'){const p=db.payments.find(p=>p.id===v.p_id);if(!p||p.voided_at||p.reversal_of)throw Error('Payment cannot be voided');const set=p.item_id?[p]:db.payments.filter(x=>x.command_id===p.command_id);for(const x of set){x.voided_at=new Date().toISOString();db.payments.push({...x,id:crypto.randomUUID(),amount:-x.amount,item_id:null,project_id:null,reversal_of:x.id,voided_at:null,command_id:v.p_command,memo:'Reversal: '+x.memo})}}
 else throw Error('Unsupported preview command');recompute();emit()}
 window.HubFinanceStore={get data(){return db},get mode(){return mode},get status(){return status},subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},reload,preview,leavePreview,login,signup,signout,write,command};
+// The native finance login uses an independent owner session. Disable it even
+// when the paired workspace bootstrap failed or its download was interrupted.
+if(new URLSearchParams(location.search).get('envitro')==='1'){
+ try{sessionStorage.removeItem('hub-dot-tab-v1');}catch{}
+ const unavailable=async()=>{throw Error('The owner finance login is unavailable in this workspace.')};
+ Object.assign(window.HubFinanceStore,{login:unavailable,signup:unavailable,signout:unavailable,write:unavailable,command:unavailable,preview:unavailable,leavePreview:unavailable});
+ return;
+}
 session=saved();if(session){mode='loading';reload().catch(()=>{})}
 setInterval(()=>{if(mode==='live'&&document.visibilityState==='visible')reload().catch(()=>{})},30000);
 window.addEventListener('focus',()=>{if(mode==='live')reload().catch(()=>{})});

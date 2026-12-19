@@ -2,6 +2,7 @@
 // requires an explicit choice on the device containing the original records.
 (() => {
   'use strict';
+  if(window.OpsStore?.isEnVitro)return;
   const store=window.OpsStore, docs=window.HubSyncRecords, prefs=window.HubSyncPreferences;
   const account=()=>store.mode==='cloud'&&!store.user?.is_anonymous?store.user?.id:null;
   const metaKey=uid=>'hub-business-sync:v1:'+uid;

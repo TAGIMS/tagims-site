@@ -1,4 +1,9 @@
 (() => {
+  if(new URLSearchParams(location.search).get('envitro')==='1'){
+    try{sessionStorage.removeItem('hub-dot-tab-v1');}catch{}
+    if(window.OpsStore?.isEnVitro!==true)location.replace('./dot.html');
+    return;
+  }
   const localTables=['payments','change_orders','change_events'];
   const tables=['clients','projects','project_members','walkthroughs','photos','estimates','estimate_items','field_items','pipeline_entries',...localTables];
   let session=null, mode='signed-out', data=Object.fromEntries(tables.map(t=>[t,[]]));
