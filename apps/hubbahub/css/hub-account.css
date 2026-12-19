@@ -138,3 +138,55 @@ body:has(#layoutEditor.open,dialog[open]) #hub-account-open{display:none}
   #hub-account .ha-brand{display:none}
   #hub-account .ha-content{padding:16px 20px}
 }
+
+.operator-mast .ha-audit-open{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:44px;height:44px;border:1px solid currentColor;border-radius:50%;background:transparent;color:inherit;cursor:pointer;margin:0 8px}
+.operator-mast .ha-audit-open svg{width:22px;height:22px}
+.operator-mast .ha-audit-open:hover{color:var(--accent)}
+.operator-mast .ha-audit-open:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+
+/* Keep the avatar and owner shortcut in one slot in the responsive mast. */
+.operator-mast .ha-audit-group{display:inline-flex;flex:none;align-items:center;gap:5px}
+.operator-mast .ha-audit-group .ha-audit-open{margin:0;padding:0;min-width:44px;box-sizing:border-box}
+@container business (max-width:900px){.operator-mast .ha-audit-group{flex-direction:column}}
+@media(max-width:680px){.operator-mast .ha-audit-group{flex-direction:column}}
+#hub-account .ha-result summary{position:relative;padding-right:36px;overflow-wrap:anywhere}
+#hub-account .ha-result summary::after{position:absolute;right:14px;top:50%;transform:translateY(-50%);margin:0}
+#hub-account .ha-detail .ha-change{grid-template-columns:minmax(0,1fr)}
+
+#hubWorkspace .operator-mast .ha-audit-group button.ha-audit-open{
+  border:0!important;background:transparent!important;box-shadow:none!important;
+  border-radius:50%!important;width:44px!important;height:44px!important;padding:0!important
+}
+#hubWorkspace .operator-mast .ha-audit-group button.ha-audit-open:is(:hover,:focus-visible){
+  background:#a9ffed29!important;outline:2px solid #b5ede5;outline-offset:0
+}
+#hubWorkspace .operator-mast .ha-audit-open img{display:block;width:36px;height:36px;pointer-events:none}
+
+#hub-account .ha-result summary strong{font-size:14px}
+#hub-account .ha-state button{padding:0 9px}
+#hub-account .ha-state button:hover,#hub-account .ha-state button[aria-pressed=true]{background:var(--ha-tint)}
+#hub-account .ha-record-controls{display:flex;flex-wrap:wrap;gap:9px;margin:16px 0 0}
+#hub-account .ha-record-controls button{margin:0;flex:1 1 140px}
+#hub-account .ha-record-controls p{flex-basis:100%}
+#hub-account .ha-change{overflow-wrap:anywhere;user-select:text}
+#hub-account .ha-change b{color:var(--ha-muted);font-size:12px;font-weight:600}
+#hub-account .ha-change del,#hub-account .ha-change span{max-height:165px;overflow:auto}
+#hub-account .ha-change span{font-size:15px}
+#hub-account .ha-event{display:flex;flex-wrap:wrap;gap:5px;align-items:center;justify-content:space-between}
+#hub-account .ha-event img{width:34px;height:34px;flex:none}
+#hub-account .ha-event strong{flex:1 1 120px}
+#hub-account form[data-correction]{gap:12px;margin-top:18px}
+#hub-account form[data-correction] label{min-width:0;overflow-wrap:anywhere}
+#hub-account form[data-correction] :is(input,textarea,select){
+  display:block;min-width:0;width:100%;max-width:100%;padding:10px 12px;
+  background:var(--ha-pane);border:1px solid var(--ha-line);border-radius:10px;
+  font:inherit;font-size:16px;font-weight:450;color:var(--ha-ink);resize:vertical;line-height:1.35
+}
+#hub-account form[data-correction] :is(textarea,select):focus-visible{outline:2px solid var(--ha-accent);outline-offset:2px}
+#hub-account .ha-check input[name=standard]{flex:none}
+#hub-account .ha-record .ha-change{grid-template-columns:minmax(0,1fr)}
+#hub-account[data-page=history] .ha-content{overflow-wrap:anywhere}
+#hub-account .ha-subheading{font-weight:700;font-size:15px;margin-top:15px}
+#hub-account .ha-result .ha-logout[data-ha=inspect]{background:var(--ha-pane)}
+#hub-account .ha-record .ha-logout{margin-top:0}
+#hub-account .ha-record small{overflow-wrap:anywhere}

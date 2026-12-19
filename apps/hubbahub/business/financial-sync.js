@@ -1,5 +1,6 @@
 /* Private account worksheet sync. Local pending copies survive failed saves. */
 (() => {
+  if(window.OpsStore?.isEnVitro)return;
   const host=document.createElement('details');host.className='style-subsection-accordion';
   host.innerHTML='<summary>Financial sync</summary><div class="appearance-actions"><button type="button" data-finance-connect>Save finances to my login</button><button type="button" data-finance-load>Load saved finances</button></div><p role="status" data-finance-status></p>';
   document.querySelector('.layout-section>.accordion-content').append(host);

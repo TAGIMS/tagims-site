@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const S=window.OpsStore, W=window.OpsWidgets, footer=document.getElementById('ops-account');
-  if(!S||!W||!footer)return;
+  if(!S||S.isEnVitro||!W||!footer)return;
   const owner=()=>S.mode==='cloud'&&!S.user?.is_anonymous?S.user?.id:null;
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const glyphs={
@@ -36,7 +36,42 @@
   document.body.append(launch);
   let view=null,last=owner(),mode=S.mode;
   const date=value=>value?new Date(value).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):'';
-  const names={clients:'Clients',schedule:'Schedule',tasks:'To-do list',gameplan:'Game plan',access:'DOT access'};
+  const names={clients:'Clients',schedule:'Schedule',tasks:'To-do list',gameplan:'Game plan',access:'EnVitro access',
+    projects:'Projects',leads:'Leads',visits:'Walk-throughs',notes:'Project notes',field:'Field lists',estimates:'Estimate status',billing:'Billing',overview:'Financial Overview',forecast:'Business forecast',
+    walkthroughs:'Project notes',estimate_items:'Estimate items',photos:'Photos',pipeline_entries:'Pipeline',field_items:'Field lists',project_members:'Project team',preferences:'Operations',financials:'Financial Overview'};
+  // A cloud sign-in alone is insufficient. Check only on Operations and discard
+  // late responses if the account changes. Never cache access across sessions.
+  let auditOwner=null,auditCheck=null;
+  function syncShortcut(){
+    const uid=owner();
+    if(!uid||!document.querySelector('.operator-mast .mast-portrait'))return;
+    if(auditOwner===uid){
+      document.querySelectorAll('.operator-mast .mast-portrait').forEach(slot=>{
+        if(slot.closest('.ha-audit-group'))return;
+        const group=document.createElement('span');
+        group.className='ha-audit-group';
+        const audit=document.createElement('button');
+        audit.type='button';audit.className='ha-audit-open';
+        audit.setAttribute('aria-label','Open EnVitro audit log');audit.title='EnVitro audit log';
+        audit.setAttribute('aria-haspopup','dialog');audit.innerHTML='<img width="32" height="32" alt="" src="assets/envitro.svg">';
+        audit.onclick=()=>{if(owner()!==uid||auditOwner!==uid)return;window.HubSounds?.playMenuOpen();open(false,false,true,true);};
+        slot.before(group);group.append(slot,audit);
+      });
+    }else if(!auditCheck){
+      const request=auditCheck={};
+      Promise.resolve().then(()=>request===auditCheck&&uid===owner()&&S.dotAccount({action:'status'})).then(result=>{
+        if(request!==auditCheck||uid!==owner()||result?.ok!==true||typeof result.active!=='boolean')return;
+        auditOwner=uid;syncShortcut();
+      }).catch(()=>{}); // Fail closed. The private owner URL is still available.
+    }
+  }
+  function clearShortcut(){
+    auditOwner=auditCheck=null;
+    for(const group of document.querySelectorAll('.ha-audit-group')){
+      const slot=group.querySelector('.mast-portrait');
+      if(slot)group.replaceWith(slot);else group.remove();
+    }
+  }
   function reflect(){
     const label=owner()?'Account':'Sign in';
     launch.innerHTML=icon('person')+'<span>'+label+'</span>';
@@ -45,7 +80,7 @@
     footer.innerHTML=icon('person')+'<span>'+label+'</span>'+icon('arrow');
     footer.setAttribute('aria-haspopup','dialog');
     if(view&&!view.authenticating&&(last!==owner()||mode!==S.mode))view.el.close();
-    last=owner();mode=S.mode;
+    clearShortcut();last=owner();mode=S.mode;syncShortcut();
   }
   reflect();
   S.on(()=>{if(last!==owner()||mode!==S.mode)reflect();});
@@ -65,6 +100,7 @@
     };
     if(node.matches?.('.operator-mast .mast-portrait'))add(node);
     node.querySelectorAll?.('.operator-mast .mast-portrait').forEach(add);
+    syncShortcut();
   }
   portraits(document);
   new MutationObserver(records=>{
@@ -72,13 +108,13 @@
       if(n.nodeType===1&&(n.matches('.mast-portrait,.operator-mast,.ops-root,.widget')||r.target.matches?.('.ops-root,.business-home,.bc-work,.ops-board,.ops-scroller,[data-doc-shell]')))portraits(n);
   }).observe(document.querySelector('#hubWorkspace')||document.body,{subtree:true,childList:true});
 
-  function open(create=false,automatic=false,manage=false){
+  function open(create=false,automatic=false,manage=false,activityOnly=false){
     if(view?.el.open){view.el.focus();return view.el;}
     if(document.body.classList.contains('menu-open')&&typeof setMenu==='function')setMenu(false);
     const el=document.createElement('dialog');
     el.id='hub-account';el.setAttribute('aria-labelledby','ha-title');
     const state={el,authenticating:false};view=state;
-    let connectedDevice=null;
+    let connectedDevice=null,selection=null,historyQuery={},changesOnly=true,accessMode=null;
     let page=owner()?'account':create===true?'create':'login',epoch=0,email='',busy=false;
     const valid=(ticket,uid)=>view===state&&el.open&&ticket===epoch&&uid===owner();
     const get=sel=>el.querySelector(sel);
@@ -88,14 +124,14 @@
     }
     function pending(on){
       busy=on;el.setAttribute('aria-busy',String(on));
-      el.querySelectorAll('button,input').forEach(b=>b.disabled=on);
+      el.querySelectorAll('button,input,textarea,select').forEach(b=>b.disabled=on);
     }
     function layout(title,body,back=''){
       ++epoch;busy=false;el.setAttribute('aria-busy','false');el.dataset.page=page;
       el.innerHTML=`<header>${scene}<div class="ha-brand">${icon('hub')} HubbaHub</div>
         <h2 id="ha-title" tabindex="-1">${esc(title)}</h2>
         <button type="button" data-ha="close" aria-label="Close account window">${icon('close')}</button></header>
-        <div class="ha-content">${back?`<button type="button" class="ha-back" data-ha="${back}">${icon('back')}${back==='dot'?'DOT access':'Account'}</button>`:''}
+        <div class="ha-content">${back?`<button type="button" class="ha-back" data-ha="${back}">${icon('back')}${back==='dot'?'EnVitro access':back==='return'?'Audit log':'Account'}</button>`:''}
         ${body}<div class="ha-notice" role="status" aria-live="polite"></div></div>`;
       el.scrollTop=0;if(el.open)get('h2').focus({preventScroll:true});
     }
@@ -117,6 +153,7 @@
     function profile(retry=false){
       page='account';
       layout('Your account',`<div class="ha-identity">${icon('person')}<div><small>Signed in as</small><strong>${esc(S.user?.email||'Hub member')}</strong></div></div>
+        ${owner()&&auditOwner===owner()?row('show-log','clock','EnVitro audit log','Review changes and manage access'):''}
         ${retry?row('retry','refresh','Reload workspace','Your session is active. Records could not load.'):''}
         <button class="ha-logout" type="button" data-ha="exit">${icon('exit')} Sign out</button>`);
     }
@@ -136,60 +173,273 @@
     async function access(action='status',extra={},issued=''){
       const uid=owner();if(!uid||!manage)return el.close();
       const history=action==='history';page=history?'history':'dot';
-      layout(history?'Activity log':'DOT access','<div class="ha-result" role="status">Checking access…</div>','account');
+      selection=null;
+      connectedDevice=accessMode=null;
+      if(history){
+        if(changesOnly)extra={...extra,writes:true};
+        historyQuery={...extra};
+      }
+      layout(history?'EnVitro audit log':'EnVitro access','<div class="ha-result" role="status">Checking access…</div>',history?'dot':'account');
       const ticket=epoch,out=get('.ha-result');
       try{
         const result=await S.dotAccount({action,...extra});
         if(!valid(ticket,uid))return;
-        if(!result?.ok){out.textContent=result?.error||'Could not verify access.';return;}
+        if(result?.ok!==true){
+          if(action==='status'||history)clearShortcut();
+          out.textContent=result?.error||'Could not verify access.';
+          return;
+        }
+        if(action==='status'&&result.ok===true&&typeof result.active==='boolean'){auditOwner=uid;syncShortcut();}
         if(history)return activity(out,result,extra);
-        const active=result.active;
-        connectedDevice=result.device_id;
+        const {active,standard,can_write:writable}=result;
+        const validDevice=typeof result.device_id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(result.device_id);
+        // The original access RPC has no standard/can_write flags. Never submit
+        // a standard pairing there, since that server would grant basic edits.
+        if(standard===undefined&&writable===undefined&&typeof active==='boolean'&&
+          (!active||validDevice)&&['status','revoke'].includes(action)){
+          connectedDevice=active?result.device_id:null;
+          out.innerHTML=`<div class="ha-state"><strong>EnVitro connection</strong><span data-active="${active}">${active?'Basic access':result.expired?'Expired':'Disconnected'}</span></div>
+            <p>Standard Hub access needs a database update.${active?' This login can still edit clients, tasks, the game plan and all-day events.':''}</p>
+            ${active?`<div class="ha-device"><strong>Connection ${esc(result.device)}</strong><small>Access expires ${esc(date(result.expires))}</small></div>
+              <button class="ha-danger" data-ha="revoke">Revoke access</button>`:''}
+            <button type="button" class="ha-logout" data-ha="history">${icon('clock')} Audit log</button>`;
+          if(action==='revoke'&&!active)note('Access revoked. The audit log is still available.');
+          return;
+        }
+        if(typeof active!=='boolean'||typeof standard!=='boolean'||typeof writable!=='boolean'||
+          active&&!validDevice||action==='pair'&&extra.standard===true&&(!active||!standard||writable)||
+          action==='access'&&(!active||!standard||result.device_id!==extra.device_id||writable!==(extra.mode==='write'))){
+          out.textContent='Could not confirm the access level. Reopen access settings to check the connection.';
+          return;
+        }
+        connectedDevice=active?result.device_id:null;
+        accessMode=active?(standard?(writable?'write':'view'):'basic'):null;
         const address=new URL('dot.html',location.href).href;
-        out.innerHTML=`<div class="ha-state"><strong>DOT connection</strong><span data-active="${active}">${active?'Connected':result.expired?'Expired':'Disconnected'}</span></div>
-          <p>DOT can read the schedule, clients, to-dos and game plan. It can add or edit items, including general all-day appointments. It can’t delete records. All requests are logged.</p>
-          ${issued&&active?`<p>Open <code>${esc(address)}</code> in a separate browser profile. Sign in as <strong>dot</strong>. Save the password now. It is shown only once.</p>
+        const hub=new URL('?envitro=1',location.href).href;
+        const link=url=>`<div class="ha-address"><code>${esc(url)}</code><button type="button" data-ha="copy" aria-label="Copy EnVitro link">${icon('copy')}</button></div>`;
+        const label=active?(standard?(writable?'Edits enabled':'View only'):'Basic access'):(result.expired?'Expired':'Disconnected');
+        const scope='<p>Standard access covers this account only. Edits include clients, projects, drafts, billing records and financial worksheets. No account management, crew time, uploads, messaging, money transfers or deletions.</p>';
+        out.innerHTML=`<div class="ha-state"><strong>EnVitro connection</strong><span data-active="${active}">${label}</span></div>
+          ${issued&&active?`<p>Open <code>${esc(address)}</code> in a separate browser profile. Sign in as <strong>EnVitro</strong>. Save the password now. It is shown only once.</p>
             <label>Password<span class="ha-field"><input data-issued readonly autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Temporary password"></span></label>`:''}
-          ${active?`<div class="ha-device"><strong>Connection ${esc(result.device)}</strong><small>Access expires ${esc(date(result.expires))}</small></div><button class="ha-danger" data-ha="revoke">Revoke access</button>`:
-          `<button type="button" class="ha-primary" data-ha="issue">Create a 30-day login</button>
-          <details data-legacy><summary>Pair a browser instead</summary>
-          <form data-pair><p>Open this link in DOT’s separate browser profile. Paste the pairing code only from that browser.</p>
-            <div class="ha-address"><code>${esc(address)}#pair</code><button type="button" data-ha="copy" aria-label="Copy DOT link">${icon('copy')}</button></div>
+          ${active?`<div class="ha-device"><strong>Connection ${esc(result.device)}</strong><small>Access expires ${esc(date(result.expires))}</small></div>
+            ${standard?`<p>${writable?'EnVitro can save supported changes. Each change appears in your audit log.':'EnVitro can view records. Changes cannot be saved.'}</p>
+              <button type="button" class="ha-primary" data-ha="${writable?'view':'write'}">${writable?'Switch to view only':'Enable edits'}</button>
+              ${scope}<p>Reopen the Hub in the paired browser after changing access.</p>${link(hub)}`:
+              `<p>Basic access allows edits to clients, tasks, the game plan and all-day events. Switching to the standard Hub gives view-only access until you enable edits separately.</p>
+              <button class="ha-primary" type="button" data-ha="view">Switch to standard Hub - view only</button>${scope}`}
+            <button class="ha-danger" data-ha="revoke">Revoke access</button>`:
+          `<form data-pair><p>Open this link in EnVitro's separate browser profile. Paste the pairing code from that browser.</p>
+            ${link(address+'#pair')}
             <label>Pairing code<input type="text" required name="device" autocapitalize="none" autocomplete="off" spellcheck="false" pattern="[a-f0-9]{64}" maxlength="64" placeholder="Paste the 64-character code"></label>
-            <button type="submit" class="ha-primary">Allow access for 30 days ${icon('arrow')}</button></form></details>`}
-          <button type="button" class="ha-logout" data-ha="history">${icon('clock')} Activity log</button>`;
+            <input name="standard" type="hidden" value="true">
+            <button type="submit" class="ha-primary">Pair for 30 days - view only ${icon('arrow')}</button></form>
+            <p>Enable edits separately after pairing. Saved changes appear in your audit log.</p>${scope}
+            <details data-legacy><summary>Basic login for the limited workspace</summary>
+            <p>Allow edits to clients, tasks, the game plan and all-day events only. Use a separate browser profile.</p>
+            <button type="button" class="ha-primary" data-ha="issue">Create a basic 30-day login</button></details>`}
+          <button type="button" class="ha-logout" data-ha="history">${icon('clock')} Audit log</button>`;
         if(issued&&active){
           const field=get('[data-issued]');
           field.value=issued;
           field.onclick=()=>field.select();
         }
-        if(action==='revoke')note('Access revoked. The activity log is still available.');
+        if(action==='revoke')note('Access revoked. The audit log is still available.');
+        if(action==='access')note(writable?'Edits enabled. Reopen the paired Hub.':'View only. Reopen the paired Hub.');
       }catch(error){
         if(!valid(ticket,uid))return;
         const staged=/could not find the function|schema cache|PGRST202|request failed \(404\)/i.test(error.message);
-        out.innerHTML=`<div class="ha-state"><strong>DOT connection</strong><span>${staged?'Not installed':'Unavailable'}</span></div>
-          <p>${staged?'DOT is disconnected. Pairing and the activity log will be available after the database update.':'Unable to verify DOT access. Check your connection and sign-in, then try again.'}</p>
+        out.innerHTML=`<div class="ha-state"><strong>EnVitro connection</strong><span>${staged?'Not installed':'Unavailable'}</span></div>
+          <p>${staged?'EnVitro is disconnected. Pairing and the activity log will be available after the database update.':'Unable to verify EnVitro access. Check your connection and sign-in, then try again.'}</p>
           <button class="ha-logout" data-ha="${history?'history':'dot'}">${icon('refresh')} Try again</button>`;
       }
     }
-    function activity(out,result,extra){
-      const verbs={pair:'Granted access',revoke:'Revoked access',status:'Checked access',add:'Added',edit:'Edited',read:'Read',denied:'Denied request'};
-      const describe=v=>typeof v==='boolean'?(v?'Yes':'No'):String(v??'—');
-      const rows=result.events.map(e=>{
-        const d=e.detail||{},info=d.records||[],target=names[e.area]||'DOT access';
-        const title=(verbs[e.action]||'Requested')+(e.area!=='access'?' · '+target:'');
-        const fields=[...new Set([...Object.keys(d.before||{}),...Object.keys(d.after||{})])].filter(k=>!['revision','id','editable'].includes(k)&&d.after?.[k]!==d.before?.[k]);
-        const changes=fields.map(k=>`<div class="ha-change"><b>${esc(k)}</b>${d.before?`<del>${esc(describe(d.before[k]))}</del>`:''}<span>${esc(describe(d.after?.[k]))}</span></div>`).join('');
-        const ids=info.map(item=>`<b>${esc(item.label||'')}</b><code>${esc(item.id)}${item.revision?' · '+esc(item.revision):''}</code>`).join('');
-        return `<details><summary><strong>${esc(title)}${!e.ok?' · Blocked':''}</strong>
-          <small>${esc(e.actor)} · ${esc(date(e.at))}${e.action==='read'&&e.ok?' · '+info.length+(info.length===1?' record':' records'):''}</small></summary>
-          <div class="ha-detail"><small>Event #${esc(e.id)} · Connection ${esc(e.device)}</small>${d.expires?'<small>Access until '+esc(date(d.expires))+'</small>':''}
-          ${e.record_id?`<code>Record ${esc(e.record_id)}</code>`:''}
-          ${d.revision?`<code>Revision ${esc(d.revision)}</code>`:''}${changes}${ids}${d.error?`<p>${esc(d.error)}</p>`:''}</div></details>`;
+    const privateField=/password|secret|credential|token|fingerprint|pairing|authorization|session|api_?key|^(__.*|constructor|prototype)$|signature|^.*hash$/i;
+    const redact=v=>String(v??'').replace(/[a-f0-9]{64,}/gi,'[hidden]').replace(/Bearer\s+\S+/gi,'[hidden]');
+    const display=v=>esc(redact(v));
+    const version=v=>/^[a-f0-9]{64}$/i.test(String(v))?String(v).slice(0,10)+'…':display(v);
+    const actionName={enable:'Changed permissions',pair:'Granted access',revoke:'Revoked access',status:'Checked access',add:'Added',edit:'Edited',correct:'Corrected',undo:'Undid change',read:'Read',denied:'Denied request'};
+    const prefName=e=>{
+      const id=String(e.record_id||'').split(':')[1];
+      const prefs={'operator-events':'Schedule',tasks:'To-do list',gameplan:'Game plan','project-figures':'Project figures','ops-stickies':'Sticky notes','project-stages':'Project status','client-activity':'Client activity','client-order':'Client order','project-order':'Project order','client-leads':'Leads','lead-contact':'Lead contact',revenue:'Revenue'};
+      return Object.hasOwn(prefs,id)?prefs[id]:'Operations';
+    };
+    const titleFor=e=>(Object.hasOwn(actionName,e.action)?actionName[e.action]:'Requested')+(e.area!=='access'?' · '+(e.area==='preferences'?prefName(e):Object.hasOwn(names,e.area)?names[e.area]:'Hub record'):'');
+    const actor=e=>e.actor==='DOT'?'EnVitro':e.actor;
+    const recordId=v=>/^\d{1,19}$/.test(String(v));
+    function activity(out,result){
+      state.events=new Map();
+      // Legacy gateways may ignore the server-side writes filter.
+      const events=changesOnly?result.events.filter(e=>e.ok===true&&['add','edit','correct','undo'].includes(e.action)):result.events;
+      const rows=events.map(e=>{
+        const d=e.detail||{},info=Array.isArray(d.records)?d.records:[],count=Number.isInteger(d.count)?d.count:info.length;
+        const versions=[];
+        if(d.expected!=null)versions.push('Expected '+version(d.expected));
+        if(d.revision!=null)versions.push((e.ok&&['add','edit','correct','undo'].includes(e.action)?'Saved ':'Revision ')+version(d.revision));
+        const changes=e.action==='enable'?'<p>'+(d.mode==='write'?'Edits enabled':'View only')+'</p>':
+          diff(d.before,d.after).map(changeHTML).join('');
+        const ids=info.map(item=>`<b>${display(item.label||'')}</b><code>${display(item.id)}${item.revision?' · '+version(item.revision):''}</code>`).join('');
+        const inspectable=e.ok&&recordId(e.id)&&typeof d.reversible==='boolean';
+        if(inspectable)state.events.set(String(e.id),e);
+        return `<details><summary><strong>${esc(titleFor(e))}${!e.ok?' · Blocked':''}</strong>
+          <small>${display(actor(e))} · ${esc(date(e.at))}${e.action==='read'&&e.ok&&(count||Array.isArray(d.records))?' · '+count+(count===1?' record':' records'):''}</small></summary>
+          <div class="ha-detail"><small>Event #${esc(e.id)} · Connection ${display(e.device)}</small>${d.expires?'<small>Access until '+esc(date(d.expires))+'</small>':''}
+          ${d.source?`<small>Related event #${display(d.source)}</small>`:''}
+          ${e.record_id?`<code>Record ${display(e.record_id)}</code>`:''}
+          ${versions.length?`<code>${versions.join(' · ')}</code>`:''}${changes}${ids}${d.error?`<p>${display(d.error)}</p>`:''}
+          ${inspectable?`<button class="ha-logout" type="button" data-ha="inspect" data-event="${esc(e.id)}">Review change ${icon('arrow')}</button>`:''}</div></details>`;
       }).join('');
-      out.innerHTML=`<div class="ha-state"><strong>DOT activity</strong><button type="button" data-ha="history">${icon('refresh')} Latest</button></div>
-        ${rows||'<p>No DOT activity yet. Grant access to start tracking requests.</p>'}
+      out.innerHTML=`<div class="ha-state"><button type="button" data-ha="filter" aria-pressed="${changesOnly}">${icon('clock')} Changes only</button><button type="button" data-ha="history">${icon('refresh')} Latest</button></div>
+        ${rows||'<p>'+(changesOnly?(result.next||historyQuery.before?'No saved changes on this page.':'No saved changes yet.'):'No EnVitro activity yet.')+'</p>'}
         ${result.next?`<button type="button" class="ha-logout" data-ha="older" data-before="${esc(result.next)}">Older activity ${icon('arrow')}</button>`:''}`;
+    }
+    const readable=key=>String(key).replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2');
+    const isObject=value=>value!=null&&typeof value==='object';
+    const child=(value,key)=>isObject(value)&&Object.hasOwn(value,key)?value[key]:undefined;
+    const labelOf=path=>path.map(key=>/^\d+$/.test(key)?'Row '+(Number(key)+1):readable(key)).join(' · ');
+    function diff(before,after){
+      const rows=[];
+      function walk(old,value,path){
+        if(old===value)return;
+        const key=path.at(-1);
+        if(key&&(privateField.test(key)||['revision','editable','id','owner','owner_id','updated_at','updated','created_at','created'].includes(key)))return;
+        if(isObject(old)||isObject(value)){
+          if([old,value].some(v=>isObject(v)&&Object.hasOwn(v,'__hubBlob'))){
+            rows.push({path,old:old?'Attachment':null,value:value?'Attachment updated':null,readOnly:true});return;
+          }
+          const keys=new Set([...Object.keys(isObject(old)?old:{}),...Object.keys(isObject(value)?value:{})]);
+          if(keys.size){for(const name of keys)walk(child(old,name),child(value,name),[...path,name]);return;}
+        }
+        rows.push({path,old,value});
+      }
+      walk(before,after,[]);
+      return rows;
+    }
+    const printable=v=>v===undefined?'Not set':v===null?'Empty':typeof v==='boolean'?(v?'Yes':'No'):isObject(v)?'Empty list':String(v)||'Blank';
+    const cents=path=>selection?.event.area==='billing'&&/^(amount|cost|subtotal|tax|discount|total|quoted)$/.test(path.at(-1));
+    const fieldValue=(path,v)=>cents(path)&&Number.isSafeInteger(v)?(v/100).toLocaleString('en-US',{style:'currency',currency:'USD'}):printable(v);
+    function changeHTML({path,old,value}){
+      return `<div class="ha-change"><b>${display(labelOf(path)||'Record')}</b>${old!==undefined?`<del aria-label="Before">${display(fieldValue(path,old))}</del>`:''}<span aria-label="After">${display(fieldValue(path,value))}</span></div>`;
+    }
+    async function inspect(id){
+      const uid=owner(),event=state.events?.get(id);
+      if(!uid||!manage||!event||!recordId(id))return;
+      selection=null;
+      layout('Review change','<p role="status">Loading the saved versions…</p>','return');
+      const ticket=epoch;
+      try{
+        const data=await S.dotAccount({action:'inspect',id});
+        if(!valid(ticket,uid))return;
+        if(data?.ok!==true)throw Error(data?.error||'This event is unavailable.');
+        selection={id,event,data};
+        showEntry();
+      }catch(error){
+        if(!valid(ticket,uid))return;
+        layout('Review change','<p>Could not load this change.</p>','return');
+        note(redact(error.message),true);
+      }
+    }
+    function editableChanges(){
+      const {data}=selection;
+      if(!data.canEdit||!Array.isArray(data.editable))return [];
+      return diff(data.before,data.after).filter(({path,value,readOnly})=>{
+        if(readOnly||!path.length||!data.editable.includes(path[0])||value===undefined||isObject(value))return false;
+        if(path.some(k=>privateField.test(k)||/(_id|Id)$/.test(k))||typeof value==='string'&&value!==redact(value))return false;
+        return path.reduce(child,data.current)===value;
+      });
+    }
+    function showEntry(){
+      const {data,event,id}=selection,changed=diff(data.before,data.after),hasEdits=editableChanges().length>0;
+      const stale=diff(data.after,data.current);
+      const title=titleFor(event);
+      layout('Review change',`<div class="ha-record">
+        <div class="ha-event"><img alt="" src="assets/envitro.svg"><strong>${esc(title)}</strong></div>
+        <small>${display(actor(event))} · ${esc(date(event.at))} · Event #${esc(id)}</small>
+        ${event.record_id?`<small>Record ${display(event.record_id)}</small>`:''}
+        ${changed.map(changeHTML).join('')||'<p>No visible field changes.</p>'}
+        ${stale.length?`<details><summary>Changes since this event</summary><div class="ha-detail">${stale.map(changeHTML).join('')}</div></details>`:''}
+        <div class="ha-record-controls">
+          ${hasEdits?'<button type="button" class="ha-primary" data-ha="edit">Edit</button>':''}
+          ${data.canUndo?'<button type="button" class="ha-logout" data-ha="undo">Undo</button>':'<p>Undo is unavailable for this version. Check the latest activity for newer changes.</p>'}
+        </div>
+      </div>`,'return');
+    }
+    function editEntry(){
+      const changes=editableChanges();
+      if(!changes.length)return;
+      const controls=changes.map(({path,value},index)=>{
+        const key=path.at(-1),name='change-'+index;
+        let input;
+        if(typeof value==='boolean'){
+          input=`<select name="${name}"><option value="true" ${value?'selected':''}>Yes</option><option value="false" ${!value?'selected':''}>No</option></select>`;
+        }else if(typeof value==='number'){
+          const asMoney=cents(path)&&Number.isSafeInteger(value);
+          input=`<input name="${name}" type="number" step="${asMoney?'0.01':'any'}" required value="${asMoney?(value/100).toFixed(2):value}">`;
+        }else if(typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value)&&/date/i.test(key)){
+          input=`<input name="${name}" type="date" value="${value}">`;
+        }else{
+          input=`<textarea name="${name}" rows="${String(value??'').length>90?4:2}">${esc(value)}</textarea>`;
+        }
+        return `<label>${display(labelOf(path))}${cents(path)&&Number.isSafeInteger(value)?' ($)':''}${input}</label>`;
+      }).join('');
+      layout('Edit record',`<p>Your correction will appear as a new entry. The original event stays in the log.</p>
+        <form data-correction autocomplete="off" spellcheck="false">${controls}<div class="ha-record-controls">
+        <button type="submit" class="ha-primary">Save correction</button>
+        <button type="button" class="ha-logout" data-ha="cancel-change">Cancel</button></div></form>`,'return');
+    }
+    function saveCorrection(form){
+      if(!selection?.data.canEdit||!manage||!owner())return;
+      const fields=Object.create(null);
+      const changes=editableChanges();
+      for(const [index,{path,value}] of changes.entries()){
+        const input=form.elements.namedItem('change-'+index);
+        if(!input)return;
+        let next=input.value;
+        if(typeof value==='boolean')next=next==='true';
+        if(typeof value==='number'){
+          next=input.valueAsNumber;
+          if(cents(path)&&Number.isSafeInteger(value))next=Math.round(next*100);
+          if(!Number.isFinite(next)||Math.abs(next)>Number.MAX_SAFE_INTEGER)return note('Enter a valid amount.',true);
+        }
+        if(next===value||value===null&&next===''||typeof value==='string'&&next===value.replace(/\r\n?/g,'\n'))continue;
+        const top=path[0];
+        if(!Object.hasOwn(fields,top))fields[top]=structuredClone(selection.data.current[top]);
+        let target=fields;
+        for(const key of path.slice(0,-1))target=target[key];
+        target[path.at(-1)]=next;
+      }
+      if(!Object.keys(fields).length)return note('Change a field before saving.');
+      return applyChange('correct',fields);
+    }
+    async function applyChange(action,fields){
+      const uid=owner(),ticket=epoch;
+      if(!uid||!manage||!selection||busy)return;
+      const {id,event,data}=selection;
+      if(data.expected==null)return note('Reload this event to check its version.',true);
+      pending(true);note('Checking the latest version…');
+      try{
+        const result=await S.dotAccount({action,id,expected:data.expected,...(fields?{fields}:{})});
+        if(!valid(ticket,uid))return;
+        if(result?.ok!==true){
+          layout('Check the latest version','<button type="button" class="ha-logout" data-ha="refresh-entry">Review again</button>','return');
+          note(redact(result?.error||'Could not save this change. Review the latest version.'),true);return;
+        }
+        selection=null;
+        layout(action==='undo'?'Change undone':'Correction saved','<p>Your change is in the audit log.</p><button type="button" class="ha-primary" data-ha="history">View latest activity</button>','return');
+        if(event.area==='financials'){
+          note('Refresh Financial Overview to load the saved version.');
+        }else if(['preferences','billing'].includes(event.area)){
+          window.dispatchEvent(new Event('hub-documents-changed'));
+          note('The Hub will sync the saved version after you close this window.');
+        }else if(S.reload){
+          const after=epoch;
+          try{await S.reload();}catch{if(valid(after,uid))note('Saved. Reload the Hub for the latest version.');}
+        }
+      }catch{
+        if(!valid(ticket,uid))return;
+        selection=null;
+        layout('Save unconfirmed','<p>Check the latest audit log before trying again.</p><button type="button" class="ha-primary" data-ha="history">View latest activity</button>','return');
+      }
     }
     el.onclick=async ev=>{
       const b=ev.target.closest('[data-ha]');if(!b)return;
@@ -203,18 +453,43 @@
       if(a==='create'||a==='login'){email=get('[name=email]').value;login(a==='create');return;}
       if(a==='account')return profile();
       if(a==='dot')return access();
-      if(a==='history'||a==='older')return access('history',a==='older'?{before:b.dataset.before}:{});
+      if(a==='show-log'&&auditOwner===owner()){
+        manage=true;return access('history');
+      }
+      if(a==='filter')changesOnly=!changesOnly;
+      if(a==='history'||a==='filter'||a==='older'||a==='return')
+        return access('history',a==='return'?historyQuery:{...(changesOnly?{writes:true}:{}),...(a==='older'?{before:b.dataset.before}:{})});
+      if(a==='inspect')return inspect(b.dataset.event);
+      if(a==='edit'&&selection?.data.canEdit)return editEntry();
+      if(a==='cancel-change'&&selection)return showEntry();
+      if(a==='undo'&&selection?.data.canUndo){
+        const box=get('.ha-record-controls');
+        box.innerHTML='<p>'+(selection.data.before==null?'This will remove the record EnVitro added.':'This will restore the previous version of this record.')+' Your undo will appear in the audit log.</p>'+
+          '<button type="button" class="ha-danger" data-ha="confirm-undo">Confirm undo</button><button type="button" class="ha-logout" data-ha="cancel-change">Cancel</button>';
+        box.querySelector('[data-ha=cancel-change]').focus();
+        return;
+      }
+      if(a==='confirm-undo'&&selection?.data.canUndo)return applyChange('undo');
+      if(a==='refresh-entry'&&selection)return inspect(selection.id);
       if(a==='issue'){
         b.textContent='Confirm 30-day access';b.dataset.ha='confirm-issue';
         note('This login can read, add and edit the listed records. Every change is logged.');return;
       }
       if(a==='confirm-issue')return issueLogin();
+      if(a==='view'&&connectedDevice&&['basic','write'].includes(accessMode))
+        return access('access',{device_id:connectedDevice,mode:'view'});
+      if(a==='write'&&connectedDevice&&accessMode==='view'){
+        b.textContent='Confirm edits for this account';b.dataset.ha='confirm-write';
+        note('EnVitro will be able to update your projects, billing and financial records. Saved changes are logged.');return;
+      }
+      if(a==='confirm-write'&&connectedDevice&&accessMode==='view')
+        return access('access',{device_id:connectedDevice,mode:'write'});
       if(a==='revoke'){
         b.textContent='Confirm revocation';b.dataset.ha='confirm';note('This login or paired browser will lose access immediately.');return;
       }
       if(a==='confirm')return access('revoke',{device_id:connectedDevice});
       if(a==='copy'){
-        try{await navigator.clipboard.writeText(get('.ha-address code').textContent);note('DOT link copied.');}
+        try{await navigator.clipboard.writeText(b.closest('.ha-address').querySelector('code').textContent);note('EnVitro link copied.');}
         catch{note('Select and copy the link above.',true);}return;
       }
       if(a==='import'){
@@ -234,7 +509,8 @@
     el.onsubmit=async ev=>{
       ev.preventDefault();if(busy)return;
       const form=ev.target,values=new FormData(form);
-      if(form.hasAttribute('data-pair'))return access('pair',{fingerprint:values.get('device').trim()});
+      if(form.hasAttribute('data-correction'))return saveCorrection(form);
+      if(form.hasAttribute('data-pair'))return access('pair',{fingerprint:values.get('device').trim(),standard:true});
       const create=page==='create';email=values.get('email').trim();state.authenticating=true;
       get('[name=password]').type='password';
       pending(true);note(create?'Creating account…':'Opening your workspace…');
@@ -265,14 +541,14 @@
     document.body.append(el);
     if(owner())profile();else login(create===true);
     el.showModal();
-    if(manage&&owner()){
+    if(owner()){
       // Do not keep a one-time password in a restored browser history entry.
       const closeManagement=()=>{if(get('[data-issued]'))get('[data-issued]').value='';el.close();};
       window.addEventListener('pagehide',closeManagement,{once:true});
       el.addEventListener('close',()=>{
         window.removeEventListener('pagehide',closeManagement);
       },{once:true});
-      void access();
+      if(manage)void access(activityOnly?'history':'status');
     }
     return el;
   }
@@ -281,7 +557,7 @@
     if(!ev.target.closest('.ops-root [data-action="account"]'))return;
     ev.preventDefault();ev.stopPropagation();launch.click();
   },true);
-  // Unlinked owner view. The database validates the current verified session
+  // The database validates the current verified session
   // and scopes all grants and history to its owner. The URL grants no access.
   function management(){
     if(location.hash!=='#dot-admin'||!owner()||document.body.classList.contains('hub-booting'))return false;
