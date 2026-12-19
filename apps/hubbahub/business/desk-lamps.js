@@ -746,7 +746,7 @@ const style=`
   button{font:inherit;color:inherit;cursor:pointer;background:none;border:none;padding:0}
   button:focus-visible{outline:2px solid var(--bc-primary,#3baa95);outline-offset:2px}
   [hidden]{display:none!important}
-  .stage{display:flex;align-items:flex-end;position:relative;pointer-events:none}
+  .stage{display:flex;align-items:flex-end;position:relative;min-height:69px;pointer-events:none}
   .stage::before,.stage::after{content:"";flex:var(--place,0) 0 0px}
   .stage::after{flex-grow:calc(1 - var(--place,0))}
   .stage button{pointer-events:auto}
@@ -809,6 +809,7 @@ class DeskLamp extends HTMLElement{
         <button class="pick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Choose a desk lamp" title="Choose a desk lamp">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13 8 4h8l3 9H5Zm7 0v7m-4 0h8m0-7v3"/></svg>
         </button>
+        <hub-weather-picker></hub-weather-picker>
       </div>
       <section popover="auto" role="dialog" aria-label="Desk lamps" class="shop">
         <div class="choices"></div>

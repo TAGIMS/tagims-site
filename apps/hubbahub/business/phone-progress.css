@@ -2,7 +2,7 @@
 body:has(#ops-account) .widget .ops-root .bc-work.pr-project .jd-overview .jd-stage:has(.job-phone-progress) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  padding: 12px 12px 5px !important;
+  padding: 14px 12px 9px !important;
   gap: 4px;
   --stage-ink: color-mix(in srgb, var(--bc-primary) 48%, var(--font-color));
   --stage-track: color-mix(in srgb, var(--font-color) 13%, var(--pr-side));

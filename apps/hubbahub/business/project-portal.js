@@ -17,11 +17,24 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
   const billingKeys=['estimates','materials','invoices','changes','payments','receipts','report'];
   const resolveView=focus=>({opsNotes:'notes',opsEstimate:'estimates',opsReview:'estimates',details:'financials',schedule:'financials',decision:'financials',crew:'financials',overview:'estimates',billing:'estimates'})[focus]||focus;
   const sectionFor=focus=>resolveView(focus)==='financials'||billingKeys.includes(resolveView(focus))?'billing':resolveView(focus);
+  const processingKey=id=>'tagims:project-processing:v1:'+HubDocuments.owner()+':'+id;
+  function processingOpen(id){
+    try{return sessionStorage.getItem(processingKey(id))!=='closed';}catch{return true;}
+  }
+  function setProcessing(root,open){
+    const toggle=root.querySelector('[data-processing-toggle]');
+    if(!toggle||toggle.getAttribute('aria-expanded')===String(open))return;
+    toggle.setAttribute('aria-expanded',String(open));
+    // Preserve the selected panel, including unsaved inputs and PDF scroll position.
+    try{sessionStorage.setItem(processingKey(root.dataset.projectContextId),open?'open':'closed');}catch{}
+    if(open&&root.querySelector('[data-billing-panel=report]:not([hidden])'))root.querySelector('project-cost-ledger')?.activate();
+  }
   function loadDocuments(root){
     const placeholder=root.querySelector('[data-billing-panel]:not([hidden]) template[data-billing-docs]');
     if(placeholder)placeholder.replaceWith(placeholder.content);
   }
   function show(root,id){
+    if(resolveView(id)!=='financials')setProcessing(root,true);
     const pane=root.closest('.jd-detail')||root.closest('.ops-root');
     const nav=root.querySelector('.pr-tabs');
     // Keep the tab row at the same viewport position across tall, empty and lazy panels.
@@ -34,7 +47,10 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       nav.style.position='static';
     }
     id=resolveView(id);
-    if(id==='financials'){root.querySelector('.job-finances').open=true;id='estimates';}
+    if(id==='financials'){
+      root.querySelector('.job-finances').open=true;
+      id='estimates';
+    }
     const active=sectionFor(id);
     for(const s of root.querySelectorAll('[data-pp-section]'))s.hidden=s.dataset.ppSection!==active;
     for(const tab of root.querySelectorAll('.pr-tabs [role=tab]')){
@@ -42,6 +58,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       tab.tabIndex=(tab.dataset.id===id||(active!=='billing'&&tab.dataset.id==='estimates'))?0:-1;
     }
     for(const panel of root.querySelectorAll('[data-billing-panel]'))panel.hidden=panel.dataset.billingPanel!==id;
+    if(id==='report')root.querySelector('project-cost-ledger')?.activate();
     if(active==='billing')loadDocuments(root);
     if(pane&&nav){
       const section=root.querySelector('[data-pp-section]:not([hidden])');
@@ -61,6 +78,8 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const finance=resolveView(focus)==='financials'||(focus==='report'&&!root.querySelector('[data-billing-panel=report]'));
     const target=root.querySelector(finance?'.job-finances':'.project-docs');
     if(!pane||!target)return;
+    if(finance)target.open=true;
+    else setProcessing(root,true);
     const section=target.querySelector('[data-pp-section]:not([hidden])');
     const nav=target.querySelector('.pr-tabs');
     if(section&&nav)section.style.minHeight=Math.max(0,pane.clientHeight-nav.offsetHeight)+'px';
@@ -74,24 +93,16 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
   }
   function switchBilling(id,button){
     const root=button.closest('.pp-root'),nav=button.closest('.pr-tabs');
+    if(!nav){show(root,id);reveal(root,id);return;}
+    setProcessing(root,true);
     const previous=nav.querySelector('[aria-selected=true]');
     if(previous===button){reveal(root,id,false);return;}
-    const from=previous?.getBoundingClientRect();
     show(root,id);
     const pane=root.closest('.jd-detail')||root.closest('.ops-root');
     if(pane&&pane.getBoundingClientRect().bottom-nav.getBoundingClientRect().bottom<Math.min(260,pane.clientHeight*.55))
       reveal(root,id,false);
-    if(!from?.width||!button.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-    const to=button.getBoundingClientRect(),ease='cubic-bezier(.2,.8,.25,1)';
-    if(!to.width)return;
-    // Slide only the selection background. Text, focus rings and hit areas stay put.
-    nav._selectionMotion?.cancel();
-    if('KeyframeEffect' in window && 'pseudoElement' in KeyframeEffect.prototype){
-      nav._selectionMotion=button.animate([
-        {transform:'translate('+(from.left-to.left)+'px,'+(from.top-to.top)+'px) scaleX('+from.width/to.width+')'},
-        {transform:'none'}
-      ],{duration:240,easing:ease,pseudoElement:'::before'});
-    }
+    if(!previous||!button.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const ease='cubic-bezier(.2,.8,.25,1)';
     const panel=root.querySelector('[data-billing-panel]:not([hidden])');
     nav._panelMotion?.cancel();
     const direction=billingKeys.indexOf(id)>billingKeys.indexOf(previous?.dataset.id)?1:-1;
@@ -100,20 +111,532 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       {opacity:1,transform:'none'}
     ],{duration:235,easing:ease});
   }
-  // Check amounts are the agreed installments. Only posted money reduces the balance.
-  function projectFinancials(t,owner,checks,projectId){
+  const sheetAmount=n=>Number.isSafeInteger(n)?esc(D.display(n).replace(/\.00$/,'')):'&mdash;';
+  // Compare payments with the same actuals used by the pie and the unspent
+  // budgets used by the cash forecast. Recorded spending is not deducted twice.
+  function costSnapshot(c,t){
+    if(!c?.ready)return {};
+    const {labor,f,materialsPaid,otherPaid}=c;
+    const supplies=c.otherRows.reduce((n,r)=>n+(r.category==='Supplies'?r.amount:0),0);
+    const actual=[labor.actual,materialsPaid+supplies,otherPaid-supplies];
+    const spent=actual.reduce((a,b)=>a+b,0);
+    const incomplete=labor.state!=='ready'||labor.unpriced.length>0;
+    const nonpay=f&&[f.left.materials,f.misc,f.left.disposal].some(Number.isFinite);
+    const left=f?f.total:0;
+    const after=f?(nonpay?c.after:null):t.remaining;
+    // One set of integer cents for the three chart modes and the table.
+    // List purchases and manual adjustments belong to the projection only.
+    const projected=[c.payroll,c.materials+supplies,c.other+c.adjustment-supplies];
+    const future=f?[f.payroll,f.left.materials,
+      f.misc==null&&f.left.disposal==null?null:(f.misc??0)+(f.left.disposal??0)]:[0,0,0];
+    const allocation=JSON.stringify([t.total,projected,actual,future,incomplete,c.profit]);
+    const names=new Map(labor.wages.map(w=>[String(w.name||'').trim().replace(/\s+/g,' ').toLowerCase(),w.name]));
+    const expenses=c.rows.concat(labor.extra.map(row=>({...row,category:'Labor',employee:names.get(row.employee)||row.employee})));
+    return {actual,projected,future,spent,incomplete,left,after,partial:!!f?.partial,f,allocation,
+      expenses,collections:c.job.collections||[],cost:c.cost,profit:c.profit};
+  }
+  function paymentView(projectId,t,checks,split=ledger.dueView(projectId,t)){
+    const paid=checks.filter(c=>c.paid>0).map(c=>({source:c,label:c.label,amount:c.paid,
+      date:c.receiptIds?.length===1&&!c.applied?c.paidDate:'',state:c.state}));
+    const first=desk.nextCheck(checks);
+    const open=checks.filter(c=>c.open>0).sort((a,b)=>Number(b===first)-Number(a===first));
+    // A display split can subdivide one open check. Only inherit its next
+    // expected date, never assume that later parts are due on the same day.
+    const due=split.custom?split.parts.map((part,i)=>({...part,date:part.date??(i?'':first?.date||'')})):
+      open.map(c=>({source:c,label:c.label,amount:c.open,date:c.date,state:c.state}));
+    return {paid,due};
+  }
+  // One displayed amount per status. A partially invoiced check can have both
+  // a linked invoice and a smaller unbilled amount. Only the latter can be billed.
+  function scheduleItems(id,t,checks){
+    const split=ledger.dueView(id,t);
+    const {paid,due}=paymentView(id,t,checks,split);
+    paid.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
+    const rows=paid.map(r=>({...r,received:true,invoice:r.source.paidBillId}));
+    const pending=due.map(r=>({...r,left:r.amount,bills:[]}));
+    function allocate(row,bill){
+      const amount=Math.min(row.left,bill.amount);
+      if(amount>0)row.bills.push({label:row.label,amount,invoice:bill.id});
+      row.left-=amount;
+      bill.amount-=amount;
+    }
+    if(split.custom){
+      // A manual split may divide or combine the original estimate milestones.
+      // Match clear descriptions and exact balances before using schedule order.
+      const bills=new Map();
+      for(const c of checks)for(const b of c.openBills||[]){
+        const existing=bills.get(b.id);
+        if(existing)existing.amount+=b.amount;
+        else bills.set(b.id,{...b});
+      }
+      const name=s=>String(s||'').trim().toLowerCase();
+      for(const match of [(r,b)=>name(r.label)===name(b.label),(r,b)=>r.left===b.amount]){
+        for(const b of bills.values()){
+          if(!b.amount)continue;
+          const matched=pending.filter(r=>r.left&&match(r,b));
+          if(matched.length===1)allocate(matched[0],b);
+        }
+      }
+      for(const b of bills.values())for(const row of pending)if(b.amount&&row.left)allocate(row,b);
+    }else{
+      for(const row of pending)for(const b of row.source.openBills||[])allocate(row,{...b});
+    }
+    for(const [i,row] of pending.entries()){
+      for(const item of row.bills)rows.push({...item,next:i===0});
+      if(row.left)rows.push({...due[i],amount:row.left,next:i===0});
+    }
+    return {rows,upcoming:due.length};
+  }
+  const scheduleStatus=r=>r.received?'received':r.invoice?'invoiced':'unbilled';
+  function scheduleRows(id,t,checks=ledger.projectChecks(id,t)){
     const ready=window.HubOutstanding?.()!=null;
-    const cents=[t.total,t.received,t.remaining,...checks.flatMap(c=>[c.amount,c.paid])].some(n=>Number.isFinite(n)&&n%100);
-    const money=n=>Number.isFinite(n)?esc(cents?D.display(n):D.display(n).replace(/\.00$/,'')):'&mdash;';
-    const metric=(key,label,n)=>{
-      const value=ready?money(n):'&mdash;';
-      const manual=owner&&ready&&key==='total';
-      return `<div class="jf-line" data-project-metric="${key}"${manual?' data-jf-row':''}>
-        ${manual?`<button type="button" class="jf-label" data-jf-reveal aria-expanded="false" aria-label="${label}, manual payment options">${label}</button>
-        <div class="jf-tools" popover="manual"><button type="button" data-manual-payment aria-haspopup="dialog">+ Manual Payment</button></div>`:
-        `<span class="jf-label">${label}</span>`}
-        <span class="jf-value">${owner?sourceButton(key,label,value):value}</span></div>`;
+    const edit=ready&&Number.isSafeInteger(t.remaining)&&t.remaining>0;
+    // Match Payment History, even if several checks paid one milestone. An
+    // invoice for only part of an upcoming payment doesn't add another check.
+    const {rows:items,upcoming}=ready?scheduleItems(id,t,checks):{rows:[],upcoming:0};
+    const received=(window.HubJobTotals?.(id)?.paymentCount||0)+S.data.payments.filter(r=>r.project_id===id).length;
+    const count=received+upcoming;
+    const progress=`${received} of ${count} payments received`;
+    const badge=ready?` <span title="${progress}" aria-label="${progress}">${count}</span>`:'';
+    const heading=`<div class="pay-heading"><h3>Payment Schedule${badge}</h3>
+      ${edit?`<button type="button" data-edit-schedule aria-haspopup="dialog">${glyph('edit')}Edit schedule</button>`:''}</div>`;
+    if(!ready)return heading+'<p class="pay-empty">Waiting for billing details.</p>';
+    const row=(r,i)=>{
+      const status=scheduleStatus(r);
+      const unavailable=r.received&&!r.source.receiptIds?.length&&!r.invoice;
+      const hint=unavailable?'No receipt or invoice is linked to this payment':
+        r.received?'Review paid invoice':r.invoice?'View invoice':'Prepare invoice';
+      return `<li data-schedule-state="${r.received?'received':r.next?'next':'later'}">
+        <span class="pay-step">${esc(r.label)}</span><b class="pay-sum">${esc(D.display(r.amount))}</b>
+        <span class="pay-status" data-status="${status}">${status==='received'?'Received':status==='invoiced'?'Invoiced':'Not Invoiced'}</span>
+        <button type="button" data-schedule-invoice="${i}" title="${hint}"
+          aria-label="${hint} for ${esc(r.label)} ${esc(D.display(r.amount))}" aria-haspopup="dialog"${unavailable?' disabled':''}>Invoice</button></li>`;
     };
+    const sum=received=>items.filter(r=>!!r.received===received).reduce((n,r)=>n+r.amount,0);
+    const review=sum(true)!==t.received||Number.isSafeInteger(t.remaining)&&sum(false)!==Math.max(0,t.remaining);
+    return heading+`<div class="pay-calculation">${items.length?'<ul>'+items.map(row).join('')+'</ul>':
+      '<p class="pay-empty">No payments scheduled yet.</p>'}
+      <div data-total-received><span class="pay-step">Total Received</span><b class="pay-sum">${esc(D.display(t.received))}</b></div></div>
+      <div role="alert" class="pay-schedule-error"></div>`+
+      (review?'<p class="pay-empty">Schedule and totals differ. Review receipts and adjustments.</p>':'');
+  }
+  window.OpsProjectPortal.scheduleRows=scheduleRows;
+  function scheduleCents(text){
+    const raw=text.trim().replace(/^\$\s*/,''),[whole,fraction='']=raw.replaceAll(',','').split('.');
+    if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)?(?:\.\d{1,2})?$/.test(raw))return 0;
+    const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
+    return Number.isSafeInteger(cents)&&cents>0?cents:0;
+  }
+  function editSchedule(host){
+    const id=host.dataset.job,account=HubDocuments.owner();
+    const {t,checks,signature,split}=ledger.scheduleSnapshot(id);
+    const {due}=paymentView(id,t,checks,split);
+    const modal=document.createElement('dialog');
+    modal.className='ops-dialog pay-schedule-editor';
+    modal.setAttribute('aria-label','Edit schedule');
+    modal.innerHTML=`<form novalidate>
+      <header><div><h2>Edit schedule</h2><small>Upcoming payments only. Your estimate, invoices and payment history stay unchanged.</small></div>
+        <button type="button" data-close-schedule aria-label="Close">&times;</button></header>
+      <div class="pay-edit-body">
+        <div data-schedule-list></div>
+        <div class="pay-edit-tools"><button type="button" data-add-part>+ Add payment</button>
+          ${split.custom?'<button type="button" data-restore-schedule>Restore automatic</button>':''}</div>
+      </div>
+      <div class="pay-edit-total" aria-live="polite">
+        <div>Remaining balance<b>${esc(D.display(t.remaining))}</b></div>
+        <div>Scheduled<b data-allocated></b></div>
+        <div><span data-difference-label></span><b data-difference></b></div>
+      </div>
+      <span role="alert"></span>
+      <footer><button type="button" data-cancel-schedule>Cancel</button>
+        <button type="submit" data-save-schedule>Save schedule</button></footer></form>`;
+    const form=modal.querySelector('form'),list=form.querySelector('[data-schedule-list]');
+    const save=form.querySelector('[data-save-schedule]'),error=form.querySelector('[role=alert]');
+    const rows=()=>Array.from(list.children);
+    let automatic=false,unassigned=0,initial;
+    function append({label='',amount,date=''}){
+      const row=document.createElement('div');
+      row.setAttribute('data-schedule-row','');
+      row.innerHTML=`<label><span></span><input name="label" type="text" placeholder="Payment name" autocomplete="off" required></label>
+        <label>Amount<input name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" required></label>
+        <label>Expected date<input name="date" type="date" max="9999-12-31"></label>
+        <div><button type="button" data-move-part title="Move up" aria-label="Move payment up">&uarr;</button>
+          <button type="button" data-remove-part title="Remove payment" aria-label="Remove payment">&times;</button></div>`;
+      row.querySelector('[name=label]').value=label;
+      row.querySelector('[name=amount]').value=amount>0?(amount/100).toFixed(2):'';
+      row.querySelector('[name=date]').value=date||'';
+      list.append(row);
+      return row;
+    }
+    function update(){
+      const parts=rows().map((row,i)=>{
+        const [name,amount,date]=row.querySelectorAll('input');
+        row.querySelector('label span').textContent=i?'Payment name':'Next check';
+        row.querySelector('[data-move-part]').disabled=!i;
+        row.querySelector('[data-remove-part]').disabled=list.childElementCount===1;
+        const cents=scheduleCents(amount.value);
+        amount.setCustomValidity(cents?'':'Enter a positive amount with up to two decimal places.');
+        name.setCustomValidity(name.value.trim()?'':'Enter a payment name.');
+        return {label:name.value.trim(),amount:cents,date:date.value};
+      });
+      const allocated=parts.reduce((sum,r)=>sum+r.amount,0);
+      unassigned=t.remaining-allocated;
+      form.querySelector('[data-allocated]').textContent=D.display(allocated);
+      form.querySelector('[data-difference-label]').textContent=unassigned<0?'Over balance':unassigned?'Unassigned':'Balanced';
+      form.querySelector('[data-difference]').textContent=unassigned?D.display(Math.abs(unassigned)):'✓';
+      form.querySelector('.pay-edit-total').toggleAttribute('data-balanced',!unassigned);
+      save.textContent=automatic?'Save automatic schedule':'Save schedule';
+      save.disabled=!automatic&&(!!unassigned||!form.checkValidity()||JSON.stringify(parts)===initial);
+      return parts;
+    }
+    function show(parts){
+      list.replaceChildren();
+      if(parts.length)parts.forEach(append);
+      else append({label:'Remaining payment',amount:t.remaining});
+      return update();
+    }
+    form.oninput=()=>{automatic=false;update();};
+    form.onclick=e=>{
+      const b=e.target.closest('button[type=button]');
+      if(!b)return;
+      if(b.matches('[data-close-schedule],[data-cancel-schedule]'))return modal.close();
+      if(b.matches('[data-restore-schedule]')){
+        automatic=true;
+        return show(paymentView(id,t,checks,{}).due);
+      }
+      automatic=false;
+      const row=b.closest('[data-schedule-row]');
+      let focus;
+      if(b.matches('[data-add-part]'))focus=append({amount:unassigned});
+      if(b.matches('[data-remove-part]')){
+        focus=row.nextElementSibling||row.previousElementSibling;
+        row.remove();
+      }
+      if(b.matches('[data-move-part]')){
+        list.insertBefore(row,row.previousElementSibling);
+        focus=row;
+      }
+      update();
+      focus?.querySelector('input').focus();
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      try{
+        const parts=update();
+        if(save.disabled)return;
+        if(!host.isConnected||host.dataset.job!==id||account!==HubDocuments.owner())throw Error('Reopen the project.');
+        ledger.saveSchedule(id,automatic?null:parts,signature);
+        repaintChecks();
+        modal.close();
+      }catch(err){error.textContent=err.message;}
+    };
+    const stop=S.on(()=>{if(account!==HubDocuments.owner()||!host.isConnected)modal.close();});
+    modal.onclose=()=>{
+      stop?.();
+      modal.remove();
+      if(host.isConnected)host.querySelector('[data-edit-schedule]')?.focus({preventScroll:true});
+    };
+    initial=JSON.stringify(show(due));
+    save.disabled=true;
+    document.body.append(modal);
+    modal.showModal();
+  }
+  document.addEventListener('click',async e=>{
+    const button=e.target.closest('.pay-schedule :is([data-edit-schedule],[data-schedule-invoice])');
+    const host=button?.closest('hub-job-docs[data-kind=payment]');
+    if(!host)return;
+    const error=host.querySelector('.pay-schedule-error');
+    error.textContent='';
+    try{
+      if(button.hasAttribute('data-edit-schedule'))return editSchedule(host);
+      const id=host.dataset.job,scope=HubDocuments.owner();
+      const {checks,signature,t}=ledger.scheduleSnapshot(id);
+      const item=scheduleItems(id,t,checks).rows[Number(button.dataset.scheduleInvoice)];
+      const row=button.closest('li');
+      if(!item||host.scope!==scope||row.querySelector('.pay-step').textContent!==item.label||
+          row.querySelector('.pay-status').dataset.status!==scheduleStatus(item)||
+          row.querySelector('.pay-sum').textContent!==D.display(item.amount))
+        throw Error('Payments changed. Reopen the Payments tab.');
+      button.disabled=true;
+      if(item.received&&item.source.receiptIds?.length)
+        await HubDocuments.checkReceipts(id,item.source,'paidInvoice',button);
+      else if(item.invoice)await HubDocuments.showRecord(button,'view',item.invoice,scope);
+      else if(!item.received)await HubDocuments.openCheck(id,{...item.source,label:item.label,due:item.date},'invoice',
+        {amount:item.amount,current:()=>scope===HubDocuments.owner()&&ledger.scheduleSnapshot(id).signature===signature});
+    }catch(err){error.textContent=err.message;}
+    finally{button.disabled=false;}
+  });
+  // All project views share one snapshot, one payment schedule and one expense ledger.
+  const financialTabs=[
+    ['math','Simple Math',simpleMath,'M5 3h14v18H5zM8 7h8M8 11h1m3 0h1m3 0h.1M8 15h1m3 0h1m3 0v3M8 18h5'],
+    ['plan','Payment Plan',paymentPlan,projectBillingIcons.payments],
+    ['job','Job Costs',jobCosts,projectBillingIcons.report],
+    ['running','Running Balance',runningBalance,'M8 5h13M8 12h13M8 19h13M3 5h1m-1 7h1m-1 7h1']
+  ];
+  const financeKey=id=>'hub:project-finance-tab:v1:'+HubDocuments.owner()+':'+id;
+  const financeViews=new Map();
+  function financeView(id){
+    const name=financeKey(id);
+    if(!financeViews.has(name)){
+      let key;
+      try{key=sessionStorage.getItem(name);}catch{}
+      if(key==='costs'||key==='whatif')key='job';
+      financeViews.set(name,{tab:financialTabs.find(tab=>tab[0]===key)||financialTabs[0]});
+    }
+    return financeViews.get(name);
+  }
+  const symbol=(path,size=17)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="${path}"/></svg>`;
+  const calIcon='M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 14h2m3 0h2m-7 3h2';
+  function tabStrip(id,prefix){
+    const active=financeView(id).tab;
+    return `<span class="jf-switch" role="tablist" aria-label="Financial views">${financialTabs.map(tab=>
+      `<button type="button" role="tab" data-jf-tab="${tab[0]}" id="${prefix}-${tab[0]}" aria-controls="${prefix}" aria-selected="${active===tab}" tabindex="${active===tab?0:-1}">${symbol(tab[3])}${tab[1]}</button>`).join('')}</span>`;
+  }
+  const known=Number.isSafeInteger;
+  const less=(a,b)=>known(a)&&known(b)?a-b:null;
+  const amount=n=>`<strong class="fv-num"${n<0?' data-loss':''}>${sheetAmount(n)}</strong>`;
+  const info=key=>`data-jf-info="${key}"`;
+  const jump=key=>`data-jump="${key}"`;
+  const openCosts=jump('report'),openPay=jump('payments');
+  const action=(attrs,title,primary=false,icon='')=>`<button type="button" class="fv-action ${primary?'fv-primary':''}" ${attrs}>${icon?symbol(icon):''}${title}</button>`;
+  const costNames=['Payroll','Materials','Other expenses'];
+  const sum=values=>values.reduce((n,value)=>n+(value??0),0);
+  function equation(label,n,attrs='',cls=''){
+    const tag=attrs?'button':'div';
+    return `<${tag} ${attrs?'type="button" '+attrs:''} class="fv-line ${cls}">
+      <span class="fv-equation">${esc(label)}</span>${amount(n)}</${tag}>`;
+  }
+  function simpleMath(v){
+    const payments=[...v.paid,...v.due];
+    const incoming=payments.length?sum(payments.map(r=>r.amount)):v.total;
+    const outgoing=sum(v.projected);
+    const total=(label,n)=>equation(label,n,'','fv-subtotal');
+    return `<div class="fv-arithmetic">
+      <div><h3 class="fv-caption">Incoming</h3>
+        <div class="fv-entries">${payments.map((r,i)=>i<v.paid.length?
+          equation(r.label,r.amount,openPay+' aria-label="'+esc(r.label)+' received, '+sheetAmount(r.amount)+'"','fv-received'):
+          equation(r.label,r.amount,openPay)).join('')}</div>
+        ${total('Total',incoming)}
+      </div>
+      <div><h3 class="fv-caption">Outgoing</h3>
+        <div class="fv-entries">${v.projected.map((n,i)=>equation(costNames[i],n,info(['payroll','materials','other'][i]))).join('')}</div>
+        ${total('Total',outgoing)}
+      </div>
+      <div><h3 class="fv-caption">Balance</h3>
+        <div class="fv-entries">${equation('Incoming',incoming)}${equation('Outgoing',outgoing)}</div>
+        ${total('Remaining',less(incoming,outgoing))}
+      </div>
+    </div>`;
+  }
+  function paymentPlan(v){
+    const items=[...v.paid.map(r=>({...r,state:'paid'})),...v.due.map((r,i)=>({...r,state:i?'later':'next'}))];
+    const collected=sum(v.paid.map(r=>r.amount)),due=sum(v.due.map(r=>r.amount));
+    const split=collected&&due?collected/(collected+due):.5;
+    // The brace and bar share the same width, including for a partial check.
+    const group=(rows,n)=>n?`<div class="fv-group" data-group="${rows[0].state}" style="flex:${n}">
+      <svg viewBox="0 0 24 10" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 9Q10 9 12 1Q14 9 24 9" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6"/>
+      </svg>
+      <div>${rows.map(r=>`<i data-portion="${r.state}" style="flex:${r.amount}"></i>`).join('')}</div>
+    </div>`:'';
+    const indicator=(key,part,label,n,source)=>`<button type="button" data-plan-amount="${key}" data-portion="${part}" ${info(source)}>
+      <span>${label}</span>${amount(n)}</button>`;
+    const bank=symbol('M2 9l10-6 10 6H2Zm3 3v6m5-6v6m4-6v6m5-6v6M3 21h18',17);
+    const icons={paid:'m5 12 4.5 4.5L19 7',next:calIcon,later:'M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0M12 7v5l3 2'};
+    const titles={paid:'Received',next:v.billed?'Next · Invoiced':'Next check',later:'Upcoming'};
+    const check=r=>`<button type="button" ${openPay} data-portion="${r.state}" title="Open payments">
+      <span class="fv-check-heading">${bank}<span>${esc(r.label)}</span>${symbol('m9 6 6 6-6 6',15)}</span>
+      <span class="fv-check-value">${amount(r.amount)}</span>
+      <span class="fv-check-status">${symbol(icons[r.state],15)}${titles[r.state]}
+        <svg aria-hidden="true" viewBox="0 0 42 14" width="42" height="14" fill="none" stroke="currentColor" stroke-linecap="round">
+          <path d="M1 12.5h40" opacity=".5"/><path d="M4 10Q16 -3 12 4T9 11Q23 -1 17 7T23 7Q22 11 28 8L37 7" stroke-width="1.3"/>
+        </svg>
+      </span>
+    </button>`;
+    const digits=Math.max(sheetAmount(v.received).length,sheetAmount(v.remaining).length);
+    return `<div class="fv-collection" style="--paid:${split}">
+        <div class="fv-plan-amounts" style="--digits:${digits}">
+          ${indicator('received','paid','Amount received',v.received,'received')}
+          ${indicator('remaining','next','Remaining balance',v.remaining,'balance')}
+        </div>
+        <div class="fv-track" role="img" aria-label="${sheetAmount(v.received)} received of ${sheetAmount(v.total)}">
+          ${group(items.slice(0,v.paid.length),collected)}${group(items.slice(v.paid.length),due)}
+        </div>
+      </div>
+      ${items.length?`<div class="fv-steps">${items.map(check).join('')}</div>`:''}
+      <button type="button" class="fv-project-total" ${info('total')}>
+        <span>Project total</span>${amount(v.total)}
+      </button>`;
+  }
+  // Imported payouts can carry a payee only in the description. Resolve
+  // these for display without changing expense records or wage matching.
+  function runningPayLabel(row,crew){
+    const note=String(row.note||'').trim();
+    const employee=String(row.employee||'').trim();
+    const recipient=note.match(/^([\p{L}’'-]+)(?:\s+[\p{L}.’'-]+){0,4}\s+[—–-]\s*(?:Cash\s*App|Venmo|PayPal|Check|Cash)\b/iu)?.[1];
+    const first=employee.split(/\s+/)[0]||recipient||
+      note.match(/^([\p{L}’'-]+)\s+pay\b/iu)?.[1]||
+      crew.find(name=>name.toLowerCase()===note.replace(/^pay(?:roll)?\s*[-:–—]?\s+/i,'').toLowerCase());
+    if(!first)return 'Payroll';
+    const name=first;
+    return name.charAt(0).toUpperCase()+name.slice(1)+' Pay';
+  }
+  function runningExpenseLabel(row,crew){
+    if(row.category==='Labor')return runningPayLabel(row,crew);
+    if(row.category==='Materials'||row.category==='Supplies'){
+      const vendor=String(row.vendor||'').trim();
+      const text=vendor||String(row.note||'');
+      const store=/\blowe['’]?s\b/i.test(text)?'Lowes':
+        /\bhome\s*depot\b/i.test(text)?'Home Depot':
+        vendor||text.match(/\b(?:Ace Hardware|Harbor Freight|Sherwin[- ]Williams|Tractor Supply|Walmart|Amazon)\b/i)?.[0];
+      return store?'Materials - '+store:'Materials';
+    }
+    const label=row.category||'Other expenses',detail=row.note||row.vendor;
+    return detail?label+' · '+detail:label;
+  }
+  function runningBalance(v){
+    // Receipts and legacy payments are real transactions. A schedule can split
+    // one receipt, and a manual override must never create another payment.
+    const payments=[...v.collections,...S.data.payments.filter(r=>r.project_id===v.id)
+      .map(r=>({date:r.date,amount:r.amount_cents}))].filter(r=>known(r.amount));
+    const prior=v.recorded-sum(payments.map(r=>r.amount));
+    if(prior)payments.unshift({label:'Earlier payments',amount:prior});
+    const entries=payments.map(r=>{
+      const match=r.date&&v.paid.find(p=>p.date===r.date&&p.amount===r.amount);
+      return {...r,kind:'payment',label:r.label||(match?'Payment · '+match.label:'Payment')};
+    });
+    const crew=desk.crewNames().map(name=>name.trim().split(/\s+/)[0]);
+    for(const r of v.expenses){
+      const payroll=r.category==='Labor',materials=['Materials','Supplies'].includes(r.category);
+      entries.push({date:r.date,label:runningExpenseLabel(r,crew),amount:-r.amount,
+        kind:payroll?'payroll':materials?'materials':'other'});
+    }
+    entries.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+    let balance=0;
+    return `<div class="fv-paper">
+      <div class="fv-post"><span>Item</span><span>Amount</span><span>Balance</span></div>
+      ${entries.map(r=>{
+        balance+=r.amount;
+        const date=r.date?new Date(r.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'';
+        return `<button type="button" class="fv-post" data-post="${r.kind}" ${r.kind==='payment'?openPay:openCosts}>
+          <span class="fv-transaction">${date?`<time>${esc(date)}</time>`:''}<span>${esc(r.label)}</span></span><span>${amount(r.amount)}</span>${amount(balance)}</button>`;
+      }).join('')||`<div class="fv-post"><span></span><span></span>${amount(0)}</div>`}
+    </div>`;
+  }
+  function jobCosts(v){
+    const cell=(n,attrs='')=>`<td>${attrs?`<button type="button" ${attrs}>${amount(n)}</button>`:amount(n)}</td>`;
+    const input=(name,key)=>`<td><input type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off"
+      spellcheck="false" ${key} aria-label="Sandbox ${name} in dollars"></td>`;
+    const control=(mode,label,hint)=>`<th scope="col">
+      <button type="button" data-pa-view="${mode}" title="${hint}">${label}</button>
+    </th>`;
+    const row=(name,i)=>`<tr data-category="${i}"><th scope="row">${name}</th>
+      ${cell(v.projected[i])}${cell(v.actual[i],i===0?info('payroll'):openCosts)}
+      ${input(name,`data-sandbox-input="${i}"`)}</tr>`;
+    const summary=(cls,label,hint)=>`<tr class="${cls}" title="${hint}"><th scope="row">${label}</th>
+      ${['projected','actual','sandbox'].map(mode=>`<td><span class="fv-num" data-result="${mode}"></span></td>`).join('')}</tr>`;
+    const due=(name,i)=>{
+      const key=['labor','materials'][i];
+      const body=`<span>${name}</span>${amount(v.future[i])}`;
+      return v.f&&key?`<button type="button" data-jump="report" data-edit-due="${key}" data-category="${i}"
+        title="Edit ${name} still due">${body}</button>`:`<div data-category="${i}">${body}</div>`;
+    };
+    return `<div class="fv-cost-list">
+        <div class="fv-table">
+          <table aria-label="Job costs">
+          <thead><tr><th scope="col">Job costs</th>
+            ${control('projected','Projected','Show projected costs')}
+            ${control('actual','Spent','Show spending to date')}
+            ${control('sandbox','Sandbox','Try a separate calculation with editable costs')}
+          </tr></thead>
+          <tbody class="fv-trial-head"><tr><th scope="row">Project total</th>
+            ${cell(v.total)}${cell(v.total)}${input('project total','data-trial-price')}
+          </tr></tbody>
+          <tbody class="fv-cost-items">${costNames.map(row).join('')}</tbody>
+          <tfoot>
+            ${summary('fv-cost-total','Total costs','Payroll, materials and other expenses')}
+            ${summary('fv-profit-row','Profit','Project total minus costs. Spent shows profit to date using costs logged so far.')}
+            ${summary('fv-margin-row','Margin','Profit divided by the project total in each column')}
+          </tfoot>
+        </table></div>
+        <div class="fv-actions">
+          ${action('data-action="spendingEntry"','Add Entry',true,'M12 5v14M5 12h14')}
+          ${action(openCosts,'Expenses')}${action(jump('materials'),'Materials list')}
+          <button type="button" class="fv-action" data-reset title="Restore project total and projected costs">${symbol('M3 11a9 9 0 1 1 2 7M3 4v7h7',16)}Reset Sandbox</button>
+        </div>
+      </div>
+      <div class="fv-cost-side">
+        <h3 class="fv-chart-title" aria-live="polite" aria-atomic="true">Project allocations <span data-chart-view></span></h3>
+        <hub-project-allocations data-job="${esc(v.id)}" data-scope="${esc(HubDocuments.owner())}" data-plan="${v.allocation}"></hub-project-allocations>
+        <div class="fv-due" role="group" aria-label="Still due on the project">
+          <div class="fv-due-total"><span>Still due</span>${amount(v.future.some(known)?sum(v.future):null)}</div>
+          <div class="fv-due-parts">${['Payroll','Materials','Other'].map(due).join('')}</div>
+        </div>
+      </div>`;
+  }
+
+  function financialPage(id,t,checks,view,snapshot){
+    const tab=financeView(id).tab,active=tab[0];
+    // Share one intrinsic grid row. The transaction history sizes independently.
+    const pages=active==='running'?[tab]:financialTabs.filter(([key])=>key!=='running');
+    const parts=active!=='running'&&view.due.length?scheduleItems(id,t,checks).rows.filter(r=>r.next):[];
+    const billed=parts.length>0&&parts.every(r=>r.invoice);
+    const data={...snapshot,...view,id,total:t.total,received:t.received,remaining:t.remaining,recorded:t.auto.received,billed};
+    return pages.map(([key,label,render])=>
+      `<div class="fv-page" data-jf-page="${key}" aria-label="${label}"${key===active?'':' inert'}>${render(data)}</div>`
+    ).join('');
+  }
+  function selectFinanceTab(root,key,focus=false){
+    const host=root.querySelector('.jf-sheet'),id=host.dataset.forProject;
+    const p=S.data.projects.find(r=>r.id===id),tab=financialTabs.find(t=>t[0]===key);
+    if(!tab||!p||!(S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id))return;
+    financeView(id).tab=tab;
+    financeView(id).showSchedule=false;
+    try{sessionStorage.setItem(financeKey(id),key);}catch{}
+    root.open=true;
+    for(const b of root.querySelectorAll('[data-jf-tab]')){
+      const active=b.dataset.jfTab===key;
+      b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;
+      if(active){
+        host.setAttribute('aria-labelledby',b.id);
+        if(focus)b.focus({preventScroll:true});
+      }
+    }
+    refreshChecks(host,p,ledger.totals(id));
+  }
+  document.addEventListener('keydown',e=>{
+    const b=e.target.closest('[data-jf-tab]');
+    if(!b||!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
+    e.preventDefault();e.stopPropagation();
+    const i=financialTabs.findIndex(t=>t[0]===b.dataset.jfTab),len=financialTabs.length;
+    const next=e.key==='Home'?0:e.key==='End'?len-1:(i+(e.key==='ArrowRight'?1:-1)+len)%len;
+    selectFinanceTab(b.closest('.job-finances'),financialTabs[next][0],true);
+  });
+  document.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-jf-tab],[data-jump]');
+    const root=b?.closest('.job-finances');
+    if(!root)return;
+    e.preventDefault();
+    const host=root.querySelector('.jf-sheet'),id=host.dataset.forProject;
+    const p=S.data.projects.find(r=>r.id===id);
+    if(!p||!(S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id))return;
+    if(b.dataset.jfTab)return selectFinanceTab(root,b.dataset.jfTab);
+    if(b.dataset.jump){
+      const portal=root.closest('.pr-project'),key=b.dataset.jump;
+      const tab=portal.querySelector('.pr-tabs [data-id="'+key+'"]');
+      if(!tab)return;
+      tab.click();reveal(portal,key);
+      if(b.dataset.editDue){
+        const field=portal.querySelector('[data-cost-due="'+b.dataset.editDue+'"]');
+        field?.focus({preventScroll:true});field?.scrollIntoView({block:'nearest'});
+      }
+      return;
+    }
+  });
+  function projectFinancials(t,owner,checks,projectId,snapshot){
+    const ready=window.HubOutstanding?.()!=null;
+    const view=owner&&ready?paymentView(projectId,t,checks):null;
+    const money=sheetAmount;
     const payment=c=>{
       const title=esc(c.label),paid=!c.open,partial=!paid&&c.paid>0;
       const canInvoice=!paid&&!c.invoiceBalance&&(c.invoiced||0)<c.amount;
@@ -137,37 +660,55 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
           ${partial?(c.receiptId?receipt():generate?control('match','Generate Receipt'):''):''}
           ${control('edit','Edit')}
         </div>
-        ${partial?`<div class="jf-partial">${money(c.paid)} received &middot; ${money(c.open)} due</div>`:''}
+        ${partial?`<div class="jf-partial"><span>${money(c.paid)}</span> received &middot; <span>${money(c.open)}</span> due</div>`:''}
       </div>`;
     };
     const mismatch=checks.length&&((Number.isFinite(t.total)&&checks.reduce((sum,c)=>sum+c.amount,0)!==t.total)||
       checks.reduce((sum,c)=>sum+c.paid,0)!==t.received);
-    return `${metric('total','Project Total',t.total)}
-      ${ready?checks.map(payment).join(''):''}
-      ${metric('received','Received Total',t.received)}
-      ${metric('balance',t.remaining<0?'Client Credit':'Remaining Due',t.remaining<0?-t.remaining:t.remaining)}
-      ${mismatch?'<small class="jf-exception">Schedule and totals differ. Review receipts and adjustments.</small>':''}
+    if(!view||!snapshot?.actual){
+      return `<div class="jf-glance"><div class="jf-totals">
+        ${['Project total','Checks received','Remaining balance'].map((title,i)=>`<div data-glance><div>
+          <span class="jf-label">${title}</span><strong class="jf-value">${ready?sheetAmount([t.total,t.received,t.remaining][i]):'&mdash;'}</strong></div></div>`).join('')}
+        </div>${ready?'':'Loading project figures…'}</div>`;
+    }
+    return `${financialPage(projectId,t,checks,view,snapshot)}
+      ${financeView(projectId).tab[0]==='plan'&&financeView(projectId).showSchedule?`
+      <details class="jf-original"><summary>${glyph('chevron')}Billing schedule</summary>
+        <div>${checks.map(payment).join('')}</div>
+        ${mismatch?'<small class="jf-exception">Schedule and totals differ. Review receipts and adjustments.</small>':''}
+        <button type="button" data-manual-payment aria-haspopup="dialog">+ Log Payment</button></details>`:''}
       <span class="jf-check-error" role="alert"></span>`;
   }
-  function refreshChecks(host,p,t,preview=false){
+  function refreshChecks(host,p,t,preview=false,snapshot){
     if(!host)return;
     const owner=S.mode==='demo'||S.mode==='cloud'&&p.owner_id===S.user?.id;
     const checks=owner?ledger.projectChecks(p.id,t):[];
-    const html=projectFinancials(t,owner,checks,p.id);
+    if(owner&&!snapshot)snapshot=costSnapshot(desk.projectCosts(p.id,t,jobInfo(p).open),t);
+    const html=projectFinancials(t,owner,checks,p.id,snapshot);
     const slot=host.closest('.jd-overview')?.querySelector('.job-check-slot');
+    if(owner&&!preview){
+      const body=host.closest('.pp-root')?.querySelector('[data-billing-panel=payments] [data-payment-schedule]');
+      if(body){
+        const rows=scheduleRows(p.id,t,checks);
+        if(body._schedule!==rows){body.innerHTML=rows;body._schedule=rows;}
+      }
+    }
     if(slot&&!preview&&owner){
-      const next=desk.nextCheckButton(p,checks);
+      const next=desk.nextCheckButton(p,checks,t);
       if(next!==slot._rendered){slot.innerHTML=next;slot._rendered=next;}
     }
     if(host._rendered===html)return;
     const active=host.contains(document.activeElement)?document.activeElement:null;
     const key=active?.closest('.jf-check')?.dataset.checkKey;
+    const expanded=host.querySelector('.jf-original')?.open;
     if(host.contains(openRow))showPaymentTools(null);
     host.innerHTML=html;host._rendered=html;
+    const original=host.querySelector('.jf-original');
+    if(original&&expanded)original.open=true;
     if(active){
       const scope=key?[...host.querySelectorAll('.jf-check')].find(r=>r.dataset.checkKey===key):host;
       const sel=active.hasAttribute('data-manual-payment')?'[data-manual-payment]':key?'[data-check-action="'+active.dataset.checkAction+'"]':'[data-jf-info="'+active.dataset.jfInfo+'"]';
-      const target=scope?.querySelector(sel);
+      const target=scope?.querySelector(active.hasAttribute('data-jf-info')?'.fv-page:not([inert]) '+sel:sel);
       (target?.closest('.jf-tools')?.parentElement.querySelector('[data-jf-reveal]')||
         (active.hasAttribute('data-jf-reveal')?scope?.querySelector('[data-jf-reveal]'):target))?.focus({preventScroll:true});
     }
@@ -265,7 +806,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     if(openRow&&(e.target===document||e.target.contains(openRow)))showPaymentTools(null);
   },{capture:true,passive:true});
   document.addEventListener('toggle',e=>{
-    if(openRow&&e.target.matches('.job-finances:not([open])')&&e.target.contains(openRow))showPaymentTools(null);
+    if(openRow&&e.target.matches('.jf-original:not([open])')&&e.target.contains(openRow))showPaymentTools(null);
   },true);
   window.addEventListener('resize',()=>showPaymentTools(null));
   function cancelPress(){
@@ -439,7 +980,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
         </div></div>`;
     }
     const margin=owner?`<details class="jf-margin">
-        <summary>${glyph('chevron')}Margin<small>${open?'Actuals + forecast':'Recorded costs'}</small></summary>
+        <summary>${glyph('chevron')}Margin<small>${open?'Spent + forecast':'Recorded costs'}</small></summary>
         ${outcome}
         <span class="jf-note" role="status">${esc(note)}</span>
       </details>
@@ -448,19 +989,14 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
         <small class="jf-guidance">Edit an underlined value. Clear it to use project data.</small>
         <span class="jf-error" role="alert"></span>
       </details>`:project;
-    const allocation=costs?.ready?JSON.stringify([t.total,
-      f&&f.payroll==null&&!costs.payroll?null:costs.payroll,
-      f&&f.left.materials==null&&!costs.materials?null:costs.materials,
-      f&&f.misc==null&&f.left.disposal==null&&!costs.otherRows.length&&!costs.adjustment?null:costs.other+costs.adjustment,
-      !!(f?.partial||costs.issues.length),
-      [costs.labor.actual,costs.materialsPaid,costs.otherPaid],
-      costs.labor.state!=='ready'||!!costs.labor.unpriced.length,costs.profit]):'[]';
-    return {margin,allocation};
+    const snapshot=costSnapshot(costs,t);
+    return {margin,allocation:snapshot.allocation||'[]',snapshot};
   }
   function openBreakdown(root,section){
     const details=root.querySelector('.job-finances'),extra=details.querySelector('.jf-extra');
     if(!extra)return;
-    details.open=true;extra.hidden=false;
+    details.open=true;
+    extra.hidden=false;
     const panel=extra.querySelector(section);
     panel.open=true;panel.scrollIntoView({block:'nearest'});
   }
@@ -470,15 +1006,9 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const root=tool.closest('.pr-project');
     if(tool.dataset.jfExtra==='close'){
       root.querySelector('.jf-extra').hidden=true;
-      root.querySelector('.job-finances>summary').focus({preventScroll:true});
+      root.querySelector('.job-finances>.jf-head').focus({preventScroll:true});
     }else openBreakdown(root,'.jf-margin');
   });
-  document.addEventListener('toggle',e=>{
-    if(e.target.matches?.('.job-finances:not([open])')){
-      const extra=e.target.querySelector('.jf-extra');
-      if(extra)extra.hidden=true;
-    }
-  },true);
   function sourceButton(key,label,value){
     return `<button type="button" class="jf-drill" data-jf-info="${key}" aria-label="${label}, ${value}. View source" title="View ${label.toLowerCase()} details">${value}</button>`;
   }
@@ -497,14 +1027,14 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const expenses=rows=>entries('Expense entries',rows.map(r=>line([day(r.date),r.employee||r.category,r.note].filter(Boolean).join(' · '),r.amount)));
     const forecast=f?link('forecast','Edit forecast'):'';
     const adjust=key=>link('edit-'+key,'Adjust amount');
-    const report=link('report','Expense Log');
+    const report=link('report','Expense sheet');
     let title,body='',hint='',records='',actions='';
     if(k==='total'){
       title='Project total';
       body=line(t.manual.total!=null?'Manual project total':job.total!=null?'Selected estimate':t.base!=null?'Project budget':'Estimate',t.total==null?null:t.total-t.delta)+
         line('Approved changes',t.delta)+line(title,t.total,'result');
       records=entries('Linked estimates',(job.estimates||[]).map(r=>line(r.number||'Estimate',r.amount)));
-      actions=link('estimates','Estimates')+link('changes','Change orders')+adjust('total');
+      actions=link('estimates','Estimates')+link('changes','Change orders')+link('schedule','Billing schedule')+adjust('total');
     }else if(k==='received'||k==='balance'){
       title=k==='balance'?'Remaining balance':'Amount received';
       body=line('Receipts',job.received||0)+line('Earlier project payments',t.auto.received-(job.received||0))+
@@ -512,7 +1042,34 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
         line('Amount received',t.received,'result');
       if(k==='balance')body+=line('Project total',t.total)+line('Less payments',-t.received)+line('Remaining balance',t.remaining,'result');
       records=entries('Payments',(job.collections||[]).map(r=>line(day(r.date),r.amount)));
-      actions=link('payments','Payments')+adjust('received');
+      const schedule=k==='balance'?link('schedule','Billing schedule'):'';
+      actions=schedule+link('payments','Payments')+adjust('received');
+    }else if(k==='spent'){
+      title='Spent so far';
+      const {actual,spent,incomplete}=costSnapshot(c,t);
+      if(!actual)return;
+      body=line('Payroll',actual[0])+line('Materials & supplies',actual[1])+line('Other costs, net of refunds',actual[2])+
+        line(title,spent,'result')+line('Checks received',t.received)+line('Received less spending',t.received-spent,'subtotal');
+      hint=incomplete?'Only known costs are included. Check unfinished shifts and pay rates.':'Includes timesheet wages once, even when also logged as expenses.';
+      records=expenses(c.rows);
+      actions=report+link('timesheet','Timesheet');
+    }else if(k==='left'||k==='after'){
+      const {left,after,partial}=costSnapshot(c,t);
+      const finish=k==='left';
+      title=finish?'Estimated cost to finish':after<0?'Projected shortfall':'Left after costs';
+      if(finish){
+        body=(f?line('Payroll left',f.payroll)+line('Materials left',f.left.materials)+
+          line('Fuel, supplies & overhead',f.misc)+line('Disposal',f.left.disposal):'')+
+          line('Cost to finish',left,'result');
+        hint=f?'Remaining budgets already account for logged purchases and payroll.':'This project is closed.';
+      }else{
+        body=line('Remaining balance',t.remaining)+line('Less cost to finish',left==null?null:-left)+line(title,after,'result');
+        hint='This is what remains of payments still due after future costs. It excludes payments already received.';
+        if(c.profit!=null)body+=line('Estimated profit for the whole job',c.profit,'subtotal');
+      }
+      if(partial)hint+=' Some costs are unset. Only known costs are included.';
+      if(f&&f.payroll==null)hint+=' Set remaining workdays and pay rates.';
+      actions=forecast+report;
     }else if(k==='materials'){
       title='Materials';
       body=line('Expense sheet',c.materialsPaid)+(c.listExtra?line('Additional purchases marked bought',c.listExtra):'')+
@@ -561,7 +1118,9 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       actions=adjust('logged')+report;
     }else if(k==='cash'&&f){
       title='Net cash forecast';
-      body=line('Remaining balance',t.remaining)+line('Less remaining expenses',f.total==null?null:-f.total)+line(title,c.after,'result');
+      const known=[f.left.materials,f.misc,f.left.disposal].some(Number.isFinite);
+      body=line('Remaining balance',t.remaining)+line('Less remaining payroll',f.payroll==null?null:-f.payroll)+
+        line('Less remaining expenses',known?-f.nonpay:null)+line(title,known?c.after:null,'result');
       hint='This is the cash still expected after future costs. Payments already received are excluded.';
       actions=link('payments','Payments')+forecast;
     }else{
@@ -587,7 +1146,16 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       if(!key)return;
       modal.close();
       if(account!==HubDocuments.owner()||!root.isConnected)return;
-      if(key.startsWith('edit-')){
+      if(key==='schedule'){
+        selectFinanceTab(root.querySelector('.job-finances'),'plan');
+        financeView(id).showSchedule=true;
+        refreshChecks(root.querySelector('.jf-sheet'),p,ledger.totals(id));
+        const schedule=root.querySelector('.jf-original');
+        if(!schedule)return;
+        schedule.open=true;
+        schedule.querySelector('summary').focus({preventScroll:true});
+        schedule.scrollIntoView({block:'nearest'});
+      }else if(key.startsWith('edit-')){
         openBreakdown(root,'.jf-adjust');
         const field=root.querySelector('[data-jf-entry="'+key.slice(5)+'"]');
         field?.focus();field?.scrollIntoView({block:'center'});
@@ -604,6 +1172,11 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     modal.showModal();
   }
   document.addEventListener('click',event=>{
+    const toggle=event.target.closest('.pr-tabs [data-processing-toggle]');
+    if(toggle){
+      setProcessing(toggle.closest('.pp-root'),toggle.getAttribute('aria-expanded')!=='true');
+      return;
+    }
     const target=event.target.closest('.job-finances [data-jf-info]');
     if(target)inspectAmount(target);
   });
@@ -616,7 +1189,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const tpl=document.createElement('template');
     const summary=financialSummary(p,preview||ledger.totals(id),window.HubJobTotals?.(id)||{},owner,jobInfo(p).open);
     const header=view.closest('.jd-overview');
-    refreshChecks(header?.querySelector('.jf-sheet'),p,preview||ledger.totals(id),!!preview);
+    refreshChecks(header?.querySelector('.jf-sheet'),p,preview||ledger.totals(id),!!preview,summary.snapshot);
     const chart=header.querySelector('hub-project-allocations');
     if(chart&&chart.dataset.plan!==summary.allocation&&!preview)chart.dataset.plan=summary.allocation;
     tpl.innerHTML=summary.margin;
@@ -729,7 +1302,10 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
     const noteId=S.mode==='demo'?'project-notes:'+p.id:p.id;
     const projectNotes=S.data.walkthroughs.find(n=>n.id===noteId&&n.project_id===p.id),earlierNotes=S.data.walkthroughs.filter(n=>n.project_id===p.id&&n.id!==noteId).sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
     const notesText=projectNotes?projectNotes.notes:earlierNotes.map(n=>n.notes).filter(Boolean).join('\n\n');
-    const notes='<div class="bc-line od-task"><strong>Walkthrough & tasks</strong>'+button('Draft checklist','jobAssist',p.id)+'</div>'+recordForm('projectNotes',p.id,'project-notes',area('notes','Project notes',notesText,12)).replace('<form ','<form class="ops-client-notes-editor" ')+(earlierNotes.length?disclosure(p.id+'-earlier-notes','Earlier walkthrough notes',notesView([p],[noteId])):'')+disclosure(p.id+'-plan','Selections & work plan',fieldRows(S.data.field_items.filter(x=>x.project_id===p.id&&!desk.visit(x)))+button('Add work item','field'),true)+'<div class="pp-editor" data-portal-editor="notes"></div>';
+    const notes=`<details class="ops-work-section project-walkthrough" data-section-key="${esc(p.id)}-walkthrough" open>
+      <summary class="bc-line od-task"><strong>Walkthrough &amp; tasks</strong>${button('Draft checklist','jobAssist',p.id)}</summary>
+      <div class="ops-section-content">${recordForm('projectNotes',p.id,'project-notes',area('notes','Project notes',notesText,12)).replace('<form ','<form class="ops-client-notes-editor" ')}</div>
+    </details>`+(earlierNotes.length?disclosure(p.id+'-earlier-notes','Earlier walkthrough notes',notesView([p],[noteId])):'')+disclosure(p.id+'-plan','Selections & work plan',fieldRows(S.data.field_items.filter(x=>x.project_id===p.id&&!desk.visit(x)))+button('Add work item','field'),true)+'<div class="pp-editor" data-portal-editor="notes"></div>';
     const photos=S.data.photos.filter(x=>x.project_id===p.id&&!x.deleted_at);
     const closed=['complete','completed','archived'].includes(p.status);
     const info=jobInfo(p);
@@ -748,19 +1324,15 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
         ${owner&&p.status!=='archived'?button('Archive project','archiveProject',p.id):''}
       </div></details>`;
     const installments=owner?ledger.projectChecks(p.id,totals):[];
-    const revealFinance=view==='financials';
     const summary=financialSummary(p,totals,data,owner,!closed);
-    const financials=`<details class="job-finances" ${revealFinance?'open':''}>
-      <summary><span class="jf-title">${glyph('chevron')}Financials</span>
-        ${businessDate().slice(5,7)==='12'?desk.calendarLights():''}
-      </summary>
+    const panelId='project-financials-'+(++projectBillingRenderId);
+    const financials=`<details class="job-finances" aria-label="Financials"${view==='financials'?' open':''}>
+      <summary class="jf-head" aria-label="Financials"><span class="jf-title" role="heading" aria-level="3">Financials</span>
+        ${owner?tabStrip(p.id,panelId):''}</summary>
       <div class="job-financials">
-        <div class="jf-layout">
-        <section class="jf-sheet" data-for-project="${esc(p.id)}" aria-label="Project payment calculation">
-          ${projectFinancials(totals,owner,installments,p.id)}
+        <section class="jf-sheet" data-for-project="${esc(p.id)}" ${owner?`id="${panelId}" role="tabpanel" aria-labelledby="${panelId}-${financeView(p.id).tab[0]}"`:'aria-label="Project overview"'}>
+          ${projectFinancials(totals,owner,installments,p.id,summary.snapshot)}
         </section>
-        ${owner?`<hub-project-allocations data-job="${esc(p.id)}" data-scope="${esc(HubDocuments.owner())}" data-plan="${summary.allocation}"></hub-project-allocations>`:''}
-        </div>
       </div>
       <div class="jf-body jf-extra" hidden>
         <button type="button" data-jf-extra="close">Close details</button>
@@ -785,11 +1357,15 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       ['changes','Change orders',`<div class="pr-change-head"><strong>Approved changes &nbsp; ${D.display(totals.delta)}</strong>${owner?button('＋ Change order','newChange',p.id):''}</div>${ledger.orderCards(changes)}`],
       ['payments','Payments',documents('payment')+(checks?'<details class="pr-checks"><summary>Expected checks · forecast only</summary>'+checks+'</details>':'')],
       ['receipts','Receipts',documents('receipt')],
-      ...(owner?[['report','Expense Log',desk.projectPanel(p)]]:[])
+      ...(owner?[['report','Expenses',desk.projectPanel(p)]]:[])
     ];
     const prefix='pp-billing-'+(++projectBillingRenderId);
-    const billingHeader=`<nav class="pr-tabs" role="tablist" aria-label="Project billing">${tabs.map(([id,title])=>
-      `<button type="button" role="tab" data-action="portalBilling" data-id="${id}" id="${prefix}-tab-${id}" aria-controls="${prefix}-${id}" aria-selected="${activeSection==='billing'&&id===selected}" tabindex="${id===selected?0:-1}">${projectBillingIcon(id)}<b class="pr-tab-label">${title}</b>${counts[id]?`<span class="pr-count">${counts[id]}</span>`:''}</button>`).join('')}</nav>`;
+    const processing=processingOpen(p.id);
+    const billingHeader=`<nav class="pr-tabs" aria-label="Project processing">
+      <button type="button" data-processing-toggle aria-expanded="${processing}"
+        aria-controls="${prefix}-tabs ${prefix}-billing ${prefix}-notes ${prefix}-photos">Processing</button>
+      <div class="pr-tablist" role="tablist" aria-label="Project billing" id="${prefix}-tabs">${tabs.map(([id,title])=>
+      `<button type="button" role="tab" data-action="portalBilling" data-id="${id}" id="${prefix}-tab-${id}" aria-controls="${prefix}-${id}" aria-selected="${activeSection==='billing'&&id===selected}" tabindex="${id===selected?0:-1}">${projectBillingIcon(id)}<b class="pr-tab-label">${title}</b>${counts[id]?`<span class="pr-count">${counts[id]}</span>`:''}</button>`).join('')}</div></nav>`;
     const billing=tabs.map(([id,,body])=>
       `<div data-billing-panel="${id}" role="tabpanel" id="${prefix}-${id}" aria-labelledby="${prefix}-tab-${id}" ${id===selected?'':'hidden'}>${body}</div>`
     ).join('');
@@ -818,11 +1394,11 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
           </div>
           <div class="jd-client-tools">
             <div class="jd-contact">${name}${place}</div>
-            ${owner?desk.cashRegister():''}
+            ${owner?desk.cashRegister(true):''}
           </div>
           ${owner?`<div class="job-dates">
             ${desk.finishButton(p)}
-            <div class="job-check-slot">${desk.nextCheckButton(p,installments)}</div>
+            <div class="job-check-slot">${desk.nextCheckButton(p,installments,totals)}</div>
           </div>`:''}
         </div>
         <div class="jd-stage">
@@ -834,7 +1410,7 @@ window.OpsProjectPortal=({S,D,esc,button,ledger,disclosure,notesView,fieldRows,r
       ${owner?`<project-photo-strip data-job="${esc(p.id)}"></project-photo-strip>`:''}
       <div class="project-docs">
         ${billingHeader}
-        ${sections.map(([id,name,body])=>`<section data-pp-section="${id}" aria-label="${name}" ${activeSection===id?'':'hidden'}>${body}</section>`).join('')}
+        ${sections.map(([id,name,body])=>`<section id="${prefix}-${id}" data-pp-section="${id}" aria-label="${name}" ${activeSection===id?'':'hidden'}>${body}</section>`).join('')}
       </div>
     </div>`;
   }
@@ -868,7 +1444,8 @@ document.addEventListener('keydown',event=>{
 let allocationId=0;
 class HubProjectAllocations extends HTMLElement {
   static observedAttributes=['data-plan'];
-  static names=['Payroll','Materials','Expenses','Profit'];
+  static names=['Payroll','Materials','Other expenses','Profit'];
+  static percent=new Intl.NumberFormat('en-US',{style:'percent',minimumFractionDigits:1,maximumFractionDigits:1});
   static point(turn,r=1){
     const a=turn*Math.PI*2;
     return [220+154*r*Math.sin(a),157-133*r*Math.cos(a)];
@@ -886,57 +1463,47 @@ class HubProjectAllocations extends HTMLElement {
     return `M${side(b,4)}Q${tip} ${side(a,4)}L${side(a,154-round)}Q${point(a)} ${point(a+curve)}
       A154 133 0 ${b-a-2*curve>.5?1:0} 1 ${point(b-curve)}Q${point(b)} ${side(b,154-round)}Z`;
   }
-  static dollars(n){
-    return (n/100).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
-  }
   static money(n){
     return (n/100).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:n%100?2:0});
   }
   connectedCallback(){this.configure();}
   attributeChangedCallback(name,old,val){if(this.isConnected&&val!==old)this.configure();}
   configure(mode){
-    const [total,payroll,materials,expenses,partial,incurred,incomplete,profit]=JSON.parse(this.dataset.plan||'[]');
+    const [price,projected,actual,,incomplete,profit]=JSON.parse(this.dataset.plan||'[]');
     this.outside?.abort();this.drag=null;this.chosen=null;
-    this.total=total;
-    if(!Number.isSafeInteger(total)||total<=0){
-      this.innerHTML='<h3>Project Allocations</h3><p>Set a positive project total to split the budget.</p>';
-      return;
-    }
+    if(!projected){this.replaceChildren();return;}
     const {names,money}=HubProjectAllocations;
-    const base=[payroll,materials,expenses];
-    this.key='hub:allocations:v1:'+this.dataset.scope+':'+this.dataset.job;
+    // v2 drafts held costs still due. Do not read those as whole-job amounts.
+    const key='hub:allocations:v3:'+this.dataset.scope+':'+this.dataset.job;
+    if(this.key!==key)this.draft=null;
+    this.key=key;
     try{mode??=sessionStorage.getItem(this.key+':view');}catch{}
     this.mode=['actual','sandbox'].includes(mode)?mode:'projected';
     this.editing=this.mode==='sandbox';
     this.dataset.mode=this.mode;
     const gradientId='pa-'+(++allocationId)+'-';
-    this.unknown=false;
-    this.start=0;
-    this.note='';
-    if(!this.editing){
-      const actual=this.mode==='actual';
-      const costs=actual?incurred:base;
-      this.unknown=actual?incomplete:profit===null;
-      this.values=costs.map(n=>n??0);
-      const remainder=total-this.values.reduce((a,b)=>a+b,0);
-      this.values.push(remainder);
-      this.start=this.rotation(this.values);
-      this.note=actual?'Recorded costs and timesheet wages to date.':'';
-      if(!actual&&partial)this.note='Based on known costs and remaining estimates.';
-      if(this.unknown)this.note=actual?'Check timesheet rates and unfinished shifts.':'Complete missing costs in Margin & adjustments.';
-      if(remainder<0||this.values.some(n=>n<0))this.note='Slices show positive amounts only. '+this.values.map((n,i)=>n<0?names[i]+' '+HubProjectAllocations.dollars(n):'').filter(Boolean).join(' · ');
-    }else{
-      this.sandbox(base,partial);
+    // The project only seeds the calculator. A draft has its own price and
+    // full costs. Logged spending is never subtracted again in Sandbox.
+    this.panel=this.closest('.fv-page');
+    this.table=this.panel.querySelector('.fv-table');
+    let trial=this.draft;
+    if(!trial){
+      try{
+        const saved=JSON.parse(sessionStorage.getItem(this.key));
+        if(Number.isSafeInteger(saved?.price)&&saved.price>=0&&Array.isArray(saved.costs)&&
+           saved.costs.length===3&&saved.costs.every(Number.isSafeInteger))trial=saved;
+      }catch{}
     }
-    const viewButton=label=>`<button type="button" data-pa-view="${label.toLowerCase()}" aria-pressed="${this.mode===label.toLowerCase()}">${label}</button>`;
-    this.innerHTML=`<header><h3>Project Allocations</h3>
-      <div class="pa-modes" role="group" aria-label="Allocation view">
-        ${viewButton('Projected')}
-        ${viewButton('Sandbox')}
-        ${this.editing?'<button type="button" data-reset aria-label="Reset to projected amounts" title="Reset to projected amounts">↺</button>':''}
-        ${viewButton('Actual')}
-      </div></header>
-      <div class="pa-visual"><svg viewBox="0 0 440 314" class="pa-wheel" role="group" aria-label="Drag a slice vertically to adjust a sandbox allocation">
+    this.trial=trial||{price:price??0,costs:projected};
+    this.price=this.editing?this.trial.price:price;
+    const costs=this.editing?this.trial.costs:this.mode==='actual'?actual:projected;
+    this.values=[...costs,(this.price??0)-costs.reduce((a,b)=>a+b,0)];
+    const total=this.total=Math.max(10000,this.price??0,...this.values);
+    this.unknown=!this.editing&&(price==null||(this.mode==='projected'?profit==null:incomplete));
+    this.showResults('projected',price,projected,profit==null);
+    this.showResults('actual',price,actual,incomplete);
+    this.start=this.rotation(this.values);
+    this.innerHTML=`<div class="pa-visual"><svg viewBox="0 0 440 314" class="pa-wheel" role="group" aria-label="Drag a slice vertically to adjust a sandbox allocation">
         <defs>
           ${names.map((_,i)=>`
             <radialGradient id="${gradientId}face${i}" data-category="${i}" gradientUnits="userSpaceOnUse"
@@ -991,22 +1558,32 @@ class HubProjectAllocations extends HTMLElement {
         <select aria-label="Allocation category">${names.map((name,i)=>`<option value="${i}">${name}</option>`).join('')}</select>
         <input type="text" inputmode="decimal" autocomplete="off" data-share aria-label="Allocation amount">
         <input type="range" data-pa-slider min="0" max="${total}" step="1" aria-orientation="vertical">
-      </div></div>
-      <div class="pa-result"><span></span><strong></strong></div>`;
+      </div></div>`;
     this.paths=[...this.querySelectorAll('[data-slice]')];
     this.walls=[...this.querySelectorAll('[data-wall]')];
     this.adjust=this.querySelector('.pa-adjust');
     this.slider=this.adjust.querySelector('input[type=range]');
     this.amount=this.adjust.querySelector('[data-share]');
-    for(const button of this.querySelectorAll('[data-pa-view]'))button.onclick=()=>{
-      const mode=button.dataset.paView;
-      if(this.mode===mode)return this.dismiss();
-      this.switchMode(mode);
-      this.querySelector('[aria-pressed=true]').focus({preventScroll:true});
-    };
-    const reset=this.querySelector('[data-reset]');
-    if(reset)reset.onclick=()=>{
-      this.dismiss();this.values=this.base.slice();this.start=this.rotation(this.base);this.draw();
+    // The selector belongs to both the comparison table and the pie.
+    for(const button of this.panel.querySelectorAll('[data-pa-view]')){
+      const active=this.mode===button.dataset.paView;
+      button.setAttribute('aria-pressed',String(active));
+      if(active)this.panel.querySelector('[data-chart-view]').textContent=button.textContent;
+      button.onclick=()=>{
+        const mode=button.dataset.paView;
+        if(this.mode===mode)return this.dismiss();
+        this.switchMode(mode);
+      };
+    }
+    this.bindTableInputs();
+    this.panel.querySelector('[data-reset]').onclick=()=>{
+      if(!this.editing)this.switchMode('sandbox');
+      this.draft=null;
+      this.price=price??0;
+      this.values=[...projected,this.price-projected.reduce((a,b)=>a+b,0)];
+      this.slider.max=this.total=Math.max(10000,this.price,...this.values);
+      this.start=this.rotation(this.values);
+      this.dismiss();
       try{sessionStorage.removeItem(this.key);}catch{}
     };
     this.draw();
@@ -1015,6 +1592,7 @@ class HubProjectAllocations extends HTMLElement {
       const slice=e.target.closest('[data-slice]');
       if(!slice||!e.isPrimary||e.button!==0)return;
       e.preventDefault();e.stopPropagation();
+      this.table.querySelector('input:focus')?.blur();
       this.amount.blur();
       const box=wheel.getBoundingClientRect();
       this.setPointerCapture(e.pointerId);
@@ -1031,9 +1609,11 @@ class HubProjectAllocations extends HTMLElement {
         this.pick(d.i,d.left);
         this.drag=d;
         d.base=this.values.slice();
+        // A drag may expand the slider range. Keep its dollars per pixel fixed.
+        d.scale=this.total;
       }
-      const unit=total>=100000?100:1;
-      this.setAmount(d.base[d.i]+Math.round(dy*total/d.span/unit)*unit,d.base);
+      const unit=d.scale>=100000?100:1;
+      this.setAmount(d.base[d.i]+Math.round(dy*d.scale/d.span/unit)*unit,d.base);
     };
     const end=e=>{
       const d=this.drag;
@@ -1060,7 +1640,7 @@ class HubProjectAllocations extends HTMLElement {
       if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
       e.stopPropagation();e.preventDefault();
       const delta=['ArrowUp','ArrowRight'].includes(e.key)?1:-1;
-      this.setAmount(this.values[this.chosen]+delta*Math.max(1,Math.round(total/100)),this.initial);
+      this.setAmount(this.values[this.chosen]+delta*Math.max(1,Math.round(this.total/100)),this.initial);
       this.save();
     };
     const input=this.amount;
@@ -1073,26 +1653,74 @@ class HubProjectAllocations extends HTMLElement {
     };
     input.onblur=()=>{
       if(!this.isConnected||this.chosen==null)return;
-      const raw=input.value.trim().replace(/[$,]/g,''),n=Math.round(Number(raw)*100);
-      if(!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)||n>total){
+      const n=HubProjectAllocations.readAmount(input.value);
+      if(n==null){
         input.value=money(this.values[this.chosen]);return;
       }
       this.setAmount(n,this.initial);this.save();
     };
+  }
+  static readAmount(value){
+    const raw=value.trim().replace(/^\$\s*/,'');
+    if(!/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw))return null;
+    const [whole,fraction='']=raw.replaceAll(',','').split('.');
+    const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
+    return Number.isSafeInteger(cents)&&cents<=1e11?cents:null;
+  }
+  bindTableInputs(){
+    // Mode changes redraw only the wheel. Keep the original field and handlers
+    // mounted so the first tap can focus, select and edit in one gesture.
+    const priceInput=this.table.querySelector('[data-trial-price]');
+    if(this.priceField===priceInput)return;
+    this.priceField=priceInput;
+    for(const field of this.table.querySelectorAll('[data-sandbox-input],[data-trial-price]')){
+      const priceField=field===this.priceField,i=Number(field.dataset.sandboxInput);
+      const read=()=>priceField?this.price:this.values[i];
+      const apply=n=>{
+        if(priceField){
+          this.price=n;
+          this.values[3]=n-this.values[0]-this.values[1]-this.values[2];
+          this.slider.max=this.total=Math.max(10000,n,...this.values);
+          this.draw();
+        }else this.setAmount(n,this.values,i);
+      };
+      let before;
+      field.onfocus=()=>{
+        if(!this.editing)this.switchMode('sandbox');
+        if(this.chosen!=null)this.dismiss();
+        before=read();
+        field.value=(before/100).toFixed(2);
+        field.select();
+      };
+      field.oninput=()=>{
+        before??=read();
+        const n=HubProjectAllocations.readAmount(field.value);
+        if(n==null){field.setAttribute('aria-invalid','true');return;}
+        field.removeAttribute('aria-invalid');
+        apply(n);
+      };
+      field.onkeydown=e=>{
+        if(!['Enter','Escape'].includes(e.key))return;
+        e.stopPropagation();e.preventDefault();
+        if(e.key==='Escape')field.value=(before/100).toFixed(2);
+        field.blur();
+      };
+      field.onblur=()=>{
+        if(before==null||!this.editing||!this.isConnected)return;
+        const n=HubProjectAllocations.readAmount(field.value);
+        field.removeAttribute('aria-invalid');
+        apply(n??before);
+        if(read()!==before)this.save();
+        before=null;
+      };
+    }
   }
   switchMode(mode){
     try{sessionStorage.setItem(this.key+':view',mode);}catch{}
     this.configure(mode);
   }
   pick(index,left){
-    if(!this.editing){
-      // Copy the visible breakdown only once a drag begins. Never modify the ledger.
-      const from=this.values.slice(),start=this.start;
-      this.switchMode('sandbox');
-      if(from.every(v=>Number.isSafeInteger(v)&&v>=0)&&from.reduce((a,b)=>a+b,0)===this.total){
-        this.values=from;this.start=start;
-      }
-    }
+    if(!this.editing)this.switchMode('sandbox');
     this.chosen=index;this.initial=this.values.slice();
     this.adjust.dataset.left=String(left);
     this.adjust.querySelector('select').value=String(index);
@@ -1119,75 +1747,63 @@ class HubProjectAllocations extends HTMLElement {
     this.draw();
   }
   disconnectedCallback(){this.outside?.abort();}
-  setAmount(n,base){
-    const i=this.chosen;
+  setAmount(n,base,i=this.chosen){
     if(i==null)return;
     this.values=base.slice();
-    let delta=Math.min(this.total,Math.max(0,n))-base[i];
-    // Balance against profit first, then expenses, materials and payroll.
-    // Work from the drag's starting split so reversing course restores it exactly.
-    for(const j of [3,2,1,0]){
-      if(i===j||!delta)continue;
-      const taken=Math.min(this.values[j],delta);
-      this.values[j]-=taken;this.values[i]+=taken;delta-=taken;
+    // The slider range is a convenience, not a cap on typed expenses.
+    if(n>this.total)this.slider.max=this.total=n;
+    const target=Math.max(0,n);
+    if(i<3){
+      // Costs can exceed the budget. Reflect the shortfall instead of
+      // rescaling the other costs to make the drawing fit.
+      this.values[i]=target;
+      this.values[3]=this.price-this.values[0]-this.values[1]-this.values[2];
+    }else{
+      let delta=target-base[3];
+      for(const j of [2,1,0]){
+        if(!delta)break;
+        const taken=Math.min(Math.max(0,this.values[j]),delta);
+        this.values[j]-=taken;this.values[3]+=taken;delta-=taken;
+      }
     }
     this.draw();
   }
   save(){
-    const {start,values,total}=this;
-    try{sessionStorage.setItem(this.key,JSON.stringify({start,values,total}));}
-    catch{this.querySelector('.pa-result').title='Preview only. Tab storage unavailable.';}
+    this.draft={price:this.price,costs:this.values.slice(0,3)};
+    try{sessionStorage.setItem(this.key,JSON.stringify(this.draft));}
+    catch{this.priceField.title='Preview only. Tab storage unavailable.';}
   }
   rotation(values){
-    // Center the profit wedge toward the front, leaving both sides for labels.
     const sum=values.reduce((s,v)=>s+Math.max(0,v),0);
-    return .5+Math.max(0,values[3])/(2*sum);
+    return .5+Math.max(0,values[3])/(2*(sum||1));
   }
-  sandbox(base,partial){
-    const {total}=this,{money}=HubProjectAllocations;
-    let left=total;
-    this.base=base.map(n=>{
-      const cost=Math.max(0,n??0);
-      left-=cost;
-      return cost;
+  showResults(mode,price,costs,incomplete=false){
+    const total=costs[0]+costs[1]+costs[2];
+    const profit=price==null||incomplete?null:price-total;
+    const numbers=[HubProjectAllocations.money(total),profit==null?'Review':HubProjectAllocations.money(profit),
+      profit!=null&&price>0?HubProjectAllocations.percent.format(profit/price):'—'];
+    const cells=this.table.querySelectorAll(`[data-result="${mode}"]`);
+    cells.forEach((cell,i)=>{
+      if(cell.textContent!==numbers[i])cell.textContent=numbers[i];
+      cell.toggleAttribute('data-loss',i>0&&profit<0);
+      cell.toggleAttribute('data-unknown',(i>0&&profit==null)||(i===2&&!(price>0)));
     });
-    this.note=partial?'Based on known costs only.':'';
-    if(base.some(n=>n<0))this.note='Negative costs are shown as zero in this sandbox.';
-    if(left<0){
-      const scale=total/(total-left);
-      let rest=total;
-      this.base=this.base.map((n,i)=>{
-        const value=i===2?rest:Math.min(rest,Math.round(n*scale));
-        rest-=value;return value;
-      });
-      this.note='Costs exceed the budget by '+money(-left)+'. Slices scaled to fit.';
-      left=0;
-    }else if(base.includes(null)){
-      // Show a clearly marked starting split for costs without an estimate.
-      const unknown=base.filter(n=>n==null).length;
-      const share=Math.floor(left/(unknown+1));
-      base.forEach((n,i)=>{if(n==null){this.base[i]=share;left-=share;}});
-      this.note='Sample split for missing costs. Edit any amount.';
+  }
+  syncTable(){
+    const {price,costs}=this.editing?{price:this.price,costs:this.values}:this.trial;
+    this.showResults('sandbox',price,costs);
+    for(const input of this.table.querySelectorAll('[data-sandbox-input],[data-trial-price]')){
+      if(input===document.activeElement)continue;
+      const value=input===this.priceField?price:costs[Number(input.dataset.sandboxInput)];
+      const text=HubProjectAllocations.money(value);
+      if(input.value!==text)input.value=text;
+      input.style.setProperty('--length',text.length);
     }
-    this.base.push(left);
-    this.values=this.base.slice();this.start=this.rotation(this.base);
-    try{
-      const saved=JSON.parse(sessionStorage.getItem(this.key));
-      if(saved?.total===total&&Number.isFinite(saved.start)&&Array.isArray(saved.values)&&
-         saved.values.length===4&&saved.values.every(n=>Number.isSafeInteger(n)&&n>=0)&&
-         saved.values.reduce((a,b)=>a+b,0)===total){
-        this.values=saved.values;this.start=saved.start;
-      }
-    }catch{}
   }
   draw(){
-    const {names,point,dollars,money}=HubProjectAllocations;
+    const {names,point,money}=HubProjectAllocations;
+    this.syncTable();
     const total=this.values.reduce((s,v)=>s+Math.max(0,v),0);
-    const profit=this.values[3],result=this.querySelector('.pa-result');
-    const heading=this.editing?'Sandbox profit':this.mode==='actual'?'Margin to date':'Est. Profit';
-    result.querySelector('span').textContent=heading;
-    result.querySelector('strong').textContent=this.unknown?'Review':dollars(profit);
-    result.dataset.loss=String(profit<0);
     // A shallow ellipse and only the visible half of each curved rim give
     // every slice the same perspective, including arcs crossing twelve o'clock.
     const labels=[],outside=[[],[]];
@@ -1195,9 +1811,9 @@ class HubProjectAllocations extends HTMLElement {
     const left=this.adjust.dataset.left==='true';
     let start=this.start;
     this.values.forEach((v,i)=>{
-      const share=Math.max(0,v)/total,end=start+share,mid=start+share/2;
-      const name=i===3&&this.unknown?'Unallocated':i===3&&this.mode==='actual'?'Margin':names[i];
-      const amount=dollars(v);
+      const share=Math.max(0,v)/(total||1),end=start+share,mid=start+share/2;
+      const name=i===3&&this.unknown?'Unallocated':names[i];
+      const amount=money(v);
       const arc=HubProjectAllocations.wedge(start,end);
       let rim='';
       for(let turn=Math.floor(start);turn<=Math.floor(end);turn++){
@@ -1209,15 +1825,16 @@ class HubProjectAllocations extends HTMLElement {
       this.walls[i].setAttribute('d',rim);
       const face=this.paths[i];
       face.setAttribute('d',arc);
-            const employees=new Map();
-      if(i===0)for(const row of window.HubJobTotals?.(this.dataset.job)?.costs||[]){
-        if(row.deleted||row.category!=='Labor'||!Number.isSafeInteger(row.amount))continue;
-        const employee=(row.employee||row.note?.match(/^(.+?) — Cash App — /)?.[1]||'').trim();
-        if(employee)employees.set(employee,(employees.get(employee)||0)+row.amount);
+      face.firstElementChild.textContent=name+' · '+amount;
+      if(i===0&&this.mode==='actual'){
+        const employees=new Map();
+        for(const row of window.HubJobTotals?.(this.dataset.job)?.costs||[]){
+          if(row.deleted||row.category!=='Labor'||!row.employee||!Number.isSafeInteger(row.amount))continue;
+          const employee=row.employee.trim();
+          if(employee)employees.set(employee,(employees.get(employee)||0)+row.amount);
+        }
+        for(const [employee,value] of employees)face.firstElementChild.textContent+='\n'+employee+' · '+money(value);
       }
-      face.firstElementChild.textContent=i===0
-        ?[...employees].map(([employee,value])=>employee+' · '+money(value)).join('\n')
-        :name+' · '+amount;
       face.setAttribute('aria-label',face.firstElementChild.textContent);
       if(share){
         // Test the text's corners inside the wedge. Narrow slices use a
@@ -1282,16 +1899,14 @@ class HubProjectAllocations extends HTMLElement {
         const dy=Math.max(0,157-cy-23,cy-173-23);
         const space=220-Math.sqrt(Math.max(0,1-(dy/133)**2))*154-7;
         const tx=right?440-space:space;
-        const labelSize=Math.min(16,(space-1)*1.74/name.length);
+        const labelSize=Math.min(16,(space-1)*1.74/(i===2?8:name.length));
         const size=Math.min(17,(space-1)*1.68/amount.length);
         labels.push(`<g class="pa-call" data-category="${i}" text-anchor="${right?'start':'end'}">
-          <text x="${tx}" y="${cy-5}" font-size="${labelSize}">${name}</text>
+          <text x="${tx}" y="${cy-5}" font-size="${labelSize}">${i===2?`<tspan x="${tx}" dy="-1em">Other</tspan><tspan x="${tx}" dy="1em">expenses</tspan>`:name}</text>
           <text x="${tx}" y="${cy+17}" font-size="${size}" font-weight="750">${amount}</text></g>`);
       });
     });
     this.querySelector('.pa-labels').innerHTML=labels.join('');
-    result.title=this.note||'';
-    result.setAttribute('aria-label',heading+' '+(this.unknown?'Review':dollars(profit))+' '+this.note);
 
   }
 }
