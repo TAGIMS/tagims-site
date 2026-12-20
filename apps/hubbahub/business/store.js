@@ -25,7 +25,7 @@
   let rememberDevice=true;
   const temporaryKey=namespace+'-session-only';
   function savedSession(){const temporary=sessionStorage.getItem(temporaryKey)==='true';for(const storage of (temporary?[sessionStorage]:[localStorage,sessionStorage]))try{const s=JSON.parse(storage.getItem(sessionKey));if(s?.refresh_token&&s?.access_token&&s?.user?.id){rememberDevice=!temporary;return s;}}catch{}return null;}
-  function clearSession(){authEpoch++;session=null;localStorage.removeItem(sessionKey);sessionStorage.removeItem(sessionKey);sessionStorage.removeItem(temporaryKey);}
+  function clearSession(){clearPhotoCache();authEpoch++;session=null;localStorage.removeItem(sessionKey);sessionStorage.removeItem(sessionKey);sessionStorage.removeItem(temporaryKey);}
   async function refreshSession(){
     const epoch=authEpoch;
     const run=async()=>{
@@ -55,7 +55,7 @@
     if(!res.ok){let detail;try{detail=await res.json();}catch{}throw new Error(detail?.message||detail?.error_description||detail?.error||`Request failed (${res.status}).`);}
     return res.status===204?null:res.headers.get('content-type')?.includes('json')?res.json():res.blob();
   }
-  function setSession(s,remember=rememberDevice){rememberDevice=remember;const changed=session?.user?.id!==s.user?.id;session={...s,expires_at:s.expires_at||Date.now()/1000+(Number(s.expires_in)||0)};mode='cloud';const storage=rememberDevice?localStorage:sessionStorage,other=rememberDevice?sessionStorage:localStorage;storage.setItem(sessionKey,JSON.stringify(session));other.removeItem(sessionKey);if(rememberDevice)sessionStorage.removeItem(temporaryKey);else sessionStorage.setItem(temporaryKey,'true');localStorage.setItem(namespace+'-workspace','cloud');sessionStorage.removeItem(namespace+'-demo');if(changed){generation++;data=Object.fromEntries(tables.map(t=>[t,[]]));emit();}return session;}
+  function setSession(s,remember=rememberDevice){rememberDevice=remember;const changed=session?.user?.id!==s.user?.id;session={...s,expires_at:s.expires_at||Date.now()/1000+(Number(s.expires_in)||0)};mode='cloud';const storage=rememberDevice?localStorage:sessionStorage,other=rememberDevice?sessionStorage:localStorage;storage.setItem(sessionKey,JSON.stringify(session));other.removeItem(sessionKey);if(rememberDevice)sessionStorage.removeItem(temporaryKey);else sessionStorage.setItem(temporaryKey,'true');localStorage.setItem(namespace+'-workspace','cloud');sessionStorage.removeItem(namespace+'-demo');if(changed){clearPhotoCache();generation++;data=Object.fromEntries(tables.map(t=>[t,[]]));emit();}return session;}
   const valid=t=>{if(!tables.includes(t))throw new Error('Unknown record type.');};
   const id=v=>{if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))throw new Error('Invalid record ID.');return v;};
   async function reload(){
@@ -125,7 +125,72 @@
     await local(s=>{const r=s.get(photoId);r.onsuccess=()=>{const p=r.result;if(!p||p._table!=='photos'||p.project_id){s.transaction.abort();return;}s.put({...p,project_id:projectId});};});
     await changed();
   }
-  async function image(photo){if(mode==='demo'){const b=await local(s=>s.get(photo.storage_path),'files');if(!b)throw new Error('Original image is missing.');return URL.createObjectURL(b);}const r=await request('/storage/v1/object/sign/project-photos/'+photo.storage_path,{method:'POST',body:JSON.stringify({expiresIn:300})});return OpsConfig.url+'/storage/v1'+r.signedURL;}
+  // Cloud photos are immutable originals. Repainting the same reel should
+  // not download them again. Cache bytes only for the current page/account.
+  // Consumers revoke their own object URLs when they leave the screen.
+  const photoCache=new Map(),photoPending=new Map();
+  const maxPhotoBytes=64*1024*1024;
+  let photoBytes=0,photoEpoch=0;
+  function clearPhotoCache(){
+    photoEpoch++;
+    photoPending.clear();photoCache.clear();photoBytes=0;
+  }
+  function cachePhoto(key,item){
+    const old=photoCache.get(key);
+    if(old){photoBytes-=old.blob.size;photoCache.delete(key);}
+    if(item.blob.size>maxPhotoBytes)return;
+    while(photoCache.size&&(photoBytes+item.blob.size>maxPhotoBytes||photoCache.size>=128)){
+      const first=photoCache.keys().next().value;
+      photoBytes-=photoCache.get(first).blob.size;
+      photoCache.delete(first);
+    }
+    photoCache.set(key,item);
+    photoBytes+=item.blob.size;
+  }
+  async function image(photo){
+    if(mode==='demo'){
+      const b=await local(s=>s.get(photo.storage_path),'files');
+      if(!b)throw new Error('Original image is missing.');
+      return URL.createObjectURL(b);
+    }
+    const owner=session?.user?.id,epoch=photoEpoch;
+    const path=photo.storage_path;
+    const key=JSON.stringify([owner,photo.id,path,photo.created_at,photo.project_id,photo.deleted_at]);
+    function check(){
+      if(!owner||mode!=='cloud'||epoch!==photoEpoch||session?.user?.id!==owner)throw Error('Workspace changed.');
+    }
+    check();
+    let job=photoPending.get(key);
+    if(!job){
+      job=(async()=>{
+        let item=photoCache.get(key);
+        // Check storage permission again before the 5-minute grant expires.
+        // Never fall back to saved bytes if that check fails.
+        const start=Date.now();
+        if(!item||start<item.checked||start-item.checked>=240000){
+          const r=await request('/storage/v1/object/sign/project-photos/'+path,
+            {method:'POST',body:JSON.stringify({expiresIn:300})});
+          check();
+          if(!r?.signedURL)throw Error('Photo unavailable.');
+          if(!item){
+            const response=await fetch(OpsConfig.url+'/storage/v1'+r.signedURL,{credentials:'omit'});
+            if(!response.ok)throw Error('Unable to load photo ('+response.status+').');
+            const blob=await response.blob();
+            if(!blob.size||!/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/i.test(blob.type.split(';')[0]))throw Error('Invalid photo.');
+            item={blob};
+          }
+          item={blob:item.blob,checked:start};
+        }
+        check();cachePhoto(key,item);
+        return item.blob;
+      })();
+      photoPending.set(key,job);
+      job.finally(()=>{if(photoPending.get(key)===job)photoPending.delete(key);}).catch(()=>{});
+    }
+    const blob=await job;
+    check();
+    return URL.createObjectURL(blob);
+  }
   async function review(estimateId,action){
     if(mode==='cloud'){await request('/rest/v1/rpc/ops_review_estimate',{method:'POST',body:JSON.stringify({estimate:estimateId,action})});await changed();return;}
     const e=data.estimates.find(x=>x.id===estimateId),items=data.estimate_items.filter(x=>x.estimate_id===estimateId);
@@ -424,5 +489,5 @@
   };
   channel && (channel.onmessage=()=>{if(mode!=='signed-out')reload().catch(()=>{});});
   // Other tabs adopt renewed tokens or sign-out without reopening credentials.
-  window.addEventListener('storage',e=>{if(e.key!==sessionKey||sessionStorage.getItem(temporaryKey)==='true')return;rememberDevice=true;authEpoch++;let s;try{s=JSON.parse(e.newValue);}catch{}if(s?.refresh_token&&s?.user?.id&&localStorage.getItem(namespace+'-workspace')!=='demo'){const changed=session?.user?.id!==s.user.id;session=s;mode='cloud';if(changed){generation++;data=Object.fromEntries(tables.map(t=>[t,[]]));emit();}reload().catch(()=>{});}else if(mode==='cloud'){session=null;mode='signed-out';reload().catch(()=>{});}});
+  window.addEventListener('storage',e=>{if(e.key!==sessionKey||sessionStorage.getItem(temporaryKey)==='true')return;rememberDevice=true;authEpoch++;let s;try{s=JSON.parse(e.newValue);}catch{}if(s?.refresh_token&&s?.user?.id&&localStorage.getItem(namespace+'-workspace')!=='demo'){const changed=session?.user?.id!==s.user.id;session=s;mode='cloud';if(changed){clearPhotoCache();generation++;data=Object.fromEntries(tables.map(t=>[t,[]]));emit();}reload().catch(()=>{});}else if(mode==='cloud'){clearPhotoCache();session=null;mode='signed-out';reload().catch(()=>{});}});
 })();
