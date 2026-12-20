@@ -10,5 +10,5 @@
   referrer.content='no-referrer';
   document.head.append(referrer);
   window.stop();
-  location.replace('https://hub-pc.tagims.com/');
+  location.replace('https://hub.tagims.com/');
 })();
